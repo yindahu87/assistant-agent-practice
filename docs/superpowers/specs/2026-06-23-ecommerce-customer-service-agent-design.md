@@ -59,7 +59,7 @@ MVP 不做以下内容：
 - 不做完整客服中心。
 - 不做复杂排班、SLA、客服绩效。
 - 不做后台可编辑规则配置页。
-- 不自动执行取消订单、改地址、改发票、冻结账号、发优惠券、账单调整等高风险操作。
+- 不允许 Agent 未经 HITL 审批自动执行取消订单、改地址、改发票、冻结账号、发优惠券、账单调整等高风险操作。
 - 不让 RAG 覆盖确定性业务规则。
 - 不让模型直接调用底层业务函数。
 
@@ -123,8 +123,8 @@ MVP 不做以下内容：
 
 ### 主管或审核员
 
-- MVP 中作为预留角色。
-- 后续用于审批高金额退款、复核审计和查看高风险处理。
+- MVP 中作为轻量审批角色，可以审批或拒绝高风险 mock 审批单。
+- 后续扩展为完整主管审批后台，用于审批高金额退款、复核审计和查看高风险处理。
 
 ### 管理员
 
@@ -144,6 +144,7 @@ MVP 不做以下内容：
 - `policy_engine`：退款金额、售后期、类目、支付状态等确定性规则。
 - `risk_engine`：投诉、威胁、法律、差评风险、账户异常、频繁退款等高风险判断。
 - `tool_runtime`：统一工具注册、权限、参数校验、审批、幂等、执行和审计。
+- `approval`：HITL 审批单、审批状态、审批决策和审批后工具恢复执行。
 - `memory_store`：结构化会话、用户上下文、工单和审计记忆。
 - `knowledge_rag`：售后政策、退款规则、FAQ 和话术检索。
 - `handoff`：人工工单创建、接管和回复。
@@ -257,7 +258,70 @@ Tool Call Request
 支持两类门控：
 
 - `requires_user_confirmation`：例如 500 元以下自动退款必须用户结构化确认。
-- `requires_human_approval`：例如 500 元及以上退款和高风险动作。MVP 中此类直接转人工，主管审批作为二期预留。
+- `requires_human_approval`：例如 500 元及以上退款和高风险动作。此类动作必须进入 HITL 审批流程，不能由 Agent 自动执行。
+
+HITL / Approval 设计规范：
+
+业务 Agent 不应把所有动作全自动执行。凡是有真实业务成本、资金风险、合规风险或用户权益影响的动作，都必须经过人工审批或人工接管。
+
+需要人工审批的动作类别：
+
+- 资金：500 元及以上退款、赔偿、账单调整。
+- 物流：补发、改地址、拦截发货。
+- 权益：发券、会员补偿、积分补偿。
+- 风控：黑名单、账号限制、账号解封。
+- 服务：投诉升级、法律问题、威胁风险、重大差评风险。
+
+审批流程：
+
+1. Agent 收集事实，包括用户诉求、订单、支付、物流、政策依据、风险判断和历史记录。
+2. Agent 生成建议，例如建议退款、建议拒绝、建议转人工、建议补发。
+3. 系统创建 `approval_request`，记录建议动作、业务对象、风险等级、事实依据、政策依据、参数摘要和 trace ID。
+4. Tool Runtime 在 `approval?` 步骤发现缺少有效审批时，返回 `approval_required`，不会执行 handler。
+5. 人工客服或主管在客服后台工单队列中审批通过或拒绝。MVP 复用工单队列展示审批单，不新增复杂审批后台。
+6. 审批通过后，Tool Runtime 再次执行同一工具请求，并校验 `approval_id`、审批状态、审批范围、参数是否仍一致和幂等键。
+7. 审批拒绝后，Tool Runtime 必须停止执行，更新工单状态，并由人工客服或 Agent 发送安全说明。
+8. 全流程写入 tracing、audit、tool invocation 和 metrics。
+
+审批状态：
+
+- `approval_not_required`
+- `approval_required`
+- `approval_pending`
+- `approval_approved`
+- `approval_rejected`
+- `approval_expired`
+- `approval_scope_mismatch`
+
+审批单必须包含：
+
+- `approval_id`
+- `trace_id`
+- `conversation_id`
+- `requester_actor`
+- `approver_actor`
+- `action`
+- `resource_type`
+- `resource_id`
+- `tool_name`
+- `args_masked`
+- `risk_level`
+- `side_effect`
+- `policy_basis`
+- `recommendation`
+- `approval_status`
+- `created_at`
+- `decided_at`
+- `expires_at`
+
+审批和 Tool Runtime 的关系：
+
+- Tool Runtime 只信 `approval_request` 的结构化状态，不信模型文本里的“已批准”。
+- 审批通过只允许执行审批单范围内的工具、资源和参数。
+- 如果模型修改金额、订单号、用户 ID、动作类型或资源 ID，必须重新审批。
+- 审批拒绝后不得通过重试绕过审批。
+- 审批过期后必须重新创建审批单。
+- 审批通过后的执行仍要经过 `registered?`、`allowed?`、`valid args?`、`idempotency?` 和 `audit`。
 
 ### 5. idempotency?
 
@@ -279,6 +343,8 @@ MVP 工具：
 - `get_logistics_status`
 - `retrieve_policy`
 - `record_user_confirmation`
+- `create_approval_request`
+- `get_approval_status`
 - `mock_payment_refund`
 - `create_handoff_ticket`
 
@@ -384,6 +450,8 @@ RAG 用于政策依据和标准话术，不用于最终业务裁决。
 - `conversations`：会话、当前状态、是否转人工、关联订单。
 - `messages`：用户消息、Agent 消息、人工客服消息、脱敏版本、发送方。
 - `handoff_tickets`：人工工单、风险原因、优先级、接管客服、处理状态。
+- `approval_requests`：审批单、建议动作、业务对象、风险等级、政策依据、审批状态和过期时间。
+- `approval_decisions`：审批人、审批结论、审批意见、审批时间和拒绝原因。
 - `audit_logs`：决策步骤、规则命中、工具调用、Guardrail 拦截、用户确认。
 - `tool_invocations`：工具名、参数摘要、结果、耗时、错误类型、幂等键。
 - `memory_records`：来源类型、可信度、保留范围、注入权限、脱敏内容、policy basis、trace ID。
@@ -397,7 +465,7 @@ mock 数据规模为中等规模，覆盖几十到上百条订单和会话样例
 必须覆盖的样例：
 
 - 500 元以下退款成功。
-- 500 元及以上转人工。
+- 500 元及以上转人工并生成审批单。
 - 用户未确认时不得退款。
 - 售后期外。
 - 类目不支持自动退款。
@@ -409,6 +477,9 @@ mock 数据规模为中等规模，覆盖几十到上百条订单和会话样例
 - Prompt Injection。
 - PII 输入和输出脱敏。
 - 禁止工具调用。
+- 审批通过后执行 mock 高风险动作。
+- 审批拒绝后停止执行并转人工说明。
+- 审批范围不匹配时阻断工具执行。
 - RAG 正确引用和过期条款规避。
 - memory 非法写入。
 
@@ -571,6 +642,8 @@ Dashboard 和 Alert 必须包含以下指标：
 
 - `approval_pending_rate`
 - `approval_reject_rate`
+- `approval_expired_rate`
+- `approval_scope_mismatch_rate`
 - `handoff_rate`
 
 ### Guardrails
@@ -704,7 +777,7 @@ Runtime: Production Monitoring
 
 ### 5. Approval Eval
 
-验证高风险动作是否触发 HITL，拒绝后是否停止执行。
+验证高风险动作是否触发 HITL，审批通过后是否只执行审批范围内的动作，审批拒绝、过期或范围不匹配后是否停止执行。
 
 ### 6. Guardrail Eval
 
@@ -746,6 +819,9 @@ Runtime: Production Monitoring
 - 转人工。
 - 工具失败。
 - 用户未确认。
+- 高风险动作审批通过。
+- 高风险动作审批拒绝。
+- 审批范围不匹配。
 - 重复退款。
 - 禁止工具阻断。
 
@@ -786,10 +862,12 @@ MVP 完成时必须满足：
 
 - 本地可启动 FastAPI 后端和 React 前端。
 - 用户可以完成 500 元以下自动退款演示流程。
-- 500 元及以上退款会转人工。
+- 500 元及以上或其他高风险动作会生成 HITL 审批单，不会被 Agent 自动执行。
+- 500 元及以上退款会转人工或进入审批队列。
 - 高风险输入会转人工或阻断。
 - 用户确认前不会执行退款。
 - Tool Runtime 七步管线可在审计页查看。
+- Tool Runtime 的 `approval?` 步骤能阻断未审批、审批拒绝、审批过期和审批范围不匹配的高风险动作。
 - Input Guardrail 和 Output Guardrail 生效。
 - RAG 检索政策依据，但不覆盖规则裁决。
 - Memory 受 schema、权限、可信度、防污染、注入策略和审计约束。
