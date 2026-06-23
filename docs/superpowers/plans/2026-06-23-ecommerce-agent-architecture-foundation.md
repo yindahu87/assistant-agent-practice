@@ -1,28 +1,42 @@
-# Ecommerce Customer Service Agent Architecture Foundation Implementation Plan
+# 电商客服 Agent 架构基础实现计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the architecture foundation for the ecommerce customer service Agent MVP: technical stack, module boundaries, core contracts, and tests.
+**Goal:** 落实电商客服 Agent MVP 的架构基础：技术栈分层、模块边界、核心合约和测试骨架。
 
-**Architecture:** Use a pure Python orchestrator with explicit state machine and bounded loop. Keep Tool Runtime, Guardrails, HITL Approval, Memory, RAG, Tracing, Audit, Metrics, and Eval as separate modules with typed contracts.
+**Architecture:** MVP 使用纯 Python orchestrator、显式状态机和有界 Agent loop。Tool Runtime、Guardrails、HITL Approval、Memory、RAG、Tracing、Audit、Metrics、Eval 都是独立模块，通过 typed contract 连接。
 
-**Tech Stack:** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.x, SQLite, pytest, ruff, React 19, TypeScript, Vite, pnpm, Vitest.
+**Tech Stack:** 中文技术栈详见 `docs/technology-stack.md`。第一阶段落地 Python 3.12+、FastAPI、Pydantic v2、SQLAlchemy 2.x、SQLite、pytest、ruff、React 19、TypeScript、Vite、pnpm、Vitest；后续预留 PostgreSQL、pgvector、Redis、Celery、Docling/Unstructured、Playwright、OpenTelemetry、Prometheus/Grafana。
 
 ---
 
 ## Scope Check
 
-The spec covers many subsystems. This plan covers only the architecture foundation and deliberately excludes the full refund workflow, full React UI, real LLM, real payment/logistics adapters, Docker Compose, and full mock dataset. Those need follow-up plans.
+Spec 覆盖多个子系统。本计划只覆盖架构基础，故意不实现完整退款流程、完整 React UI、真实 LLM、真实支付/物流 adapter、Docker Compose 和完整 mock 数据集。PostgreSQL、pgvector、Redis、Celery、文档解析和 Playwright 会进入后续阶段计划，而不是在第一阶段一次性装满。
 
-## Technology Decisions
+## 技术栈决策
 
-- Backend uses bundled Python 3.12.13, not shell Python 3.9.13.
-- FastAPI exposes HTTP routes; business decisions live outside route files.
-- SQLite + SQLAlchemy 2.x stores structured data. Alembic can be added after table shapes stabilize.
-- The Agent loop is self-owned Python code. Do not add LangGraph in MVP.
-- RAG uses SQLite FTS or lexical retrieval behind an interface. Do not add a vector database in this phase.
-- Observability uses application tables/events for trace, audit, and metrics. Do not add OpenTelemetry in this phase.
-- Frontend uses React + Vite only as a shell in this phase.
+完整技术栈使用中文文档维护：`docs/technology-stack.md`。
+
+第一阶段直接落地：
+
+- 后端运行时使用 bundled Python 3.12.13，不使用 shell 里的 Python 3.9.13。
+- API 使用 FastAPI；路由层只做 HTTP 适配，业务决策放在 service/runtime/orchestrator 模块。
+- 数据访问使用 SQLAlchemy 2.x；本地先用 SQLite，代码通过 repository/service 边界预留 PostgreSQL 切换。
+- Agent loop 使用自研 Python bounded loop，不在 MVP 引入 LangGraph。
+- RAG 第一阶段使用关键词检索或 SQLite FTS，但保留 Retriever 接口、citation 字段和版本字段。
+- 测试第一阶段落地 pytest、FastAPI TestClient/httpx、ruff、Vitest。
+- 前端第一阶段只做 React + Vite shell，不提前引入复杂组件库。
+
+后续阶段接入：
+
+- PostgreSQL 作为生产主数据库，承载订单、退款、审批、审计、指标和 eval 结果。
+- PostgreSQL + pgvector 作为优先向量检索方案；当知识库规模明显增长后再评估独立向量数据库。
+- Redis 用于会话短缓存、限流、幂等快速检查和指标聚合。
+- Celery + Redis/RabbitMQ 用于文档解析、embedding 生成、批量 eval、告警任务和过期审批扫描。
+- Docling 或 Unstructured 用于文档解析；PDF 场景可用 pypdf/PyMuPDF 辅助。
+- Playwright 用于关键业务流 E2E：退款成功、转人工、审批通过/拒绝、审计页。
+- OpenTelemetry、Prometheus、Grafana、结构化日志作为生产可观测增强。
 
 ## Target File Structure
 
@@ -59,6 +73,7 @@ frontend/
   src/App.tsx
   src/api/client.ts
 docs/architecture.md
+docs/technology-stack.md
 ```
 
 ## Module Boundaries
@@ -642,8 +657,19 @@ Expected: PASS and commit succeeds.
 
 **Files:**
 - Create: `docs/architecture.md`
+- Verify: `docs/technology-stack.md`
 
-- [ ] **Step 1: Write architecture overview**
+- [ ] **Step 1: Verify Chinese technology stack document**
+
+Run:
+
+```powershell
+Test-Path 'docs\technology-stack.md'
+```
+
+Expected: `True`. If false, create `docs/technology-stack.md` from this repository's current technology stack document before continuing.
+
+- [ ] **Step 2: Write architecture overview**
 
 Create `docs/architecture.md`:
 
@@ -669,22 +695,25 @@ This project is a production-oriented learning MVP for an ecommerce customer ser
 ## Runtime Rule
 
 The model cannot execute tools. It may request a tool call, and Tool Runtime decides whether that call is registered, allowed, valid, approved, idempotent, executable, and auditable.
+
+## Technology Stack
+
+The Chinese technology stack decision matrix lives in `docs/technology-stack.md` and separates MVP dependencies from production enhancements.
 ```
 
-- [ ] **Step 2: Verify and commit**
+- [ ] **Step 3: Verify and commit**
 
 Run:
 
 ```powershell
 Test-Path 'docs\architecture.md'
-git add docs/architecture.md
+git add docs/architecture.md docs/technology-stack.md
 git commit -m "docs: add architecture overview"
 ```
 
 Expected: `True` and commit succeeds.
 
 ---
-
 ### Task 6: Frontend Shell Contract
 
 **Files:**
@@ -753,7 +782,7 @@ Expected: build exits 0. If dependency download is unavailable, record the failu
 
 ## Self-Review Checklist
 
-- Spec coverage: this plan covers technical stack, module boundaries, Tool Runtime, HITL Approval, Memory anti-pollution, app shell, and architecture docs.
+- Spec coverage: this plan covers Chinese technical stack layering, module boundaries, Tool Runtime, HITL Approval, Memory anti-pollution, app shell, and architecture docs.
 - Deferred to separate plans: refund workflow, full mock dataset, RAG corpus, Guardrail implementation, dashboard UI, Eval runner, and Docker Compose.
 - Red-flag scan target: plan must not contain unfinished-work markers or vague implementation instructions.
 - Type consistency: enums in Task 2 are used by Tool Runtime, Approval, and Memory tasks.
@@ -766,4 +795,5 @@ The architecture foundation is complete when:
 - Health, domain, Tool Runtime, Approval, and Memory tests pass.
 - Frontend shell builds or a dependency download failure is recorded.
 - `docs/architecture.md` exists and matches module boundaries.
+- `docs/technology-stack.md` exists and explains the Chinese layered tech stack.
 - Git history contains scoped commits for each task.

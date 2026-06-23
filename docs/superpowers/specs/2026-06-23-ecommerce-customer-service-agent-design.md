@@ -14,12 +14,27 @@
 
 ## 2. 技术栈与运行约束
 
-- 后端：Python + FastAPI。
-- 前端：React。
-- 数据：SQLite 和 mock 配置文件。
+完整中文技术栈见 `docs/technology-stack.md`。本项目采用分阶段技术栈：第一阶段保证本地可运行和架构边界清晰，后续逐步接入生产组件。
+
+MVP 必须落地：
+
+- 后端：Python 3.12+、FastAPI、Pydantic v2、SQLAlchemy 2.x。
+- 前端：React 19、TypeScript、Vite、pnpm。
+- 本地数据：SQLite、mock 配置文件、结构化 mock 数据。
+- 测试：pytest、FastAPI TestClient/httpx、Vitest；关键业务流后续用 Playwright。
 - LLM：MVP 使用 mock LLM 或规则驱动响应，架构预留真实 LLM API 接口。
-- 运行方式：默认本地简单启动，后续可选提供 Docker Compose。
-- 交付物：Web 应用、README、测试、mock 数据说明、Agent 决策流程文档、审计和风控文档、评估说明。
+- RAG：MVP 使用关键词检索或 SQLite FTS，保留向量检索接口。
+
+生产化预留：
+
+- 主数据库：PostgreSQL。
+- 向量检索：PostgreSQL + pgvector，规模变大后再评估独立向量数据库。
+- 缓存：Redis，用于会话短缓存、限流、幂等快速检查和指标聚合。
+- 队列：Celery + Redis/RabbitMQ，用于文档解析、embedding、批量 eval 和告警任务。
+- 文档解析：Docling 或 Unstructured，PDF 可使用 pypdf/PyMuPDF 辅助。
+- 可观测：OpenTelemetry、Prometheus、Grafana、结构化日志作为生产增强。
+
+运行方式：默认本地简单启动，后续可选提供 Docker Compose。交付物包括 Web 应用、README、测试、mock 数据说明、Agent 决策流程文档、审计和风控文档、评估说明。
 
 ## 3. MVP 范围
 
