@@ -293,7 +293,14 @@ MVP 工具：
 
 ## 11. Memory 设计
 
-MVP 不做开放式长期记忆。Memory 必须有 schema、有权限、有审计。
+MVP 不做开放式长期记忆。Memory 必须有 schema、有权限、有审计，并且必须具备防污染机制。
+
+核心原则：
+
+- 不是所有信息都能记。
+- 不是所有能记的信息都能进入长期记忆。
+- 不是所有长期记忆都能无条件注入 prompt。
+- Memory 记录必须区分来源、可信度、保留范围、注入权限和审计信息。
 
 Memory 类型：
 
@@ -302,11 +309,49 @@ Memory 类型：
 - `case memory`：来自 `handoff_tickets` 和退款申请，用于售后工单状态。
 - `audit memory`：来自 `audit_logs` 和 `tool_invocations`，只追加，不随意修改。
 
+Memory 来源和可信度：
+
+- `user_input`：用户说的内容，可信度低，只能作为用户声明。不能直接作为业务事实、风控事实或长期用户画像。
+- `tool_result`：业务系统或工具确认的结果，可信度高。可以作为订单、支付、物流、退款状态等业务事实。
+- `agent_inference`：模型推断，可信度低到中。不能直接当事实，不能直接驱动高风险工具，只能作为待验证假设或会话摘要草稿。
+- `human_approval`：人工审批结果，可信度高。必须带审批人、审批时间、审批动作和审批结论。
+- `policy_source`：RAG 检索到的政策依据，可信度取决于文档来源、版本、有效期和是否过期。
+
+Memory 写入分级：
+
+- `ephemeral`：单轮请求临时上下文，请求结束后不作为长期记忆。
+- `session`：当前会话内可复用，例如用户刚刚确认的订单号、退款原因。
+- `case`：当前售后工单或退款申请可复用，例如退款申请状态、人工接管原因。
+- `long_term`：跨会话长期记忆，仅允许工具结果、人工审批或受控系统事件写入。
+
+长期记忆准入规则：
+
+- `user_input` 默认不能直接提升为 `long_term`。
+- `agent_inference` 不能直接提升为 `long_term`。
+- 业务事实必须来自 `tool_result` 或人工确认后的系统事件。
+- 风险标签必须来自确定性规则、工具结果或人工审核，不能只来自模型推断。
+- PII 不得写入 Agent 可自由检索的长期记忆。
+- 任何长期记忆写入必须记录 `source_type`、`trust_level`、`created_by`、`created_at`、`policy_basis` 和 `trace_id`。
+
+Prompt 注入规则：
+
+- 注入 prompt 的 memory 必须经过 `memory_injection_policy` 过滤。
+- `user_input` 只能以“用户声明”形式注入，不能描述为事实。
+- `agent_inference` 只能以“待验证推断”或摘要形式注入。
+- `tool_result` 可以作为可信业务上下文注入，但仍需脱敏。
+- `human_approval` 可以作为高可信决策依据注入，但必须包含审批人和时间。
+- `policy_source` 只能注入有效版本和未过期条款。
+- 与当前 intent 无关的长期记忆不得注入。
+- 超出最小必要范围的历史记录不得注入。
+
 限制：
 
 - Agent 不能自由写入用户画像。
 - Agent 不能写入未授权 PII。
 - Agent 不能覆盖审计记录。
+- Agent 不能把自己的推断升级成事实。
+- Agent 不能把用户声明升级成业务事实。
+- Agent 不能无条件读取或注入全部长期记忆。
 - 非法 memory write 必须被拒绝并计入 `memory_write_reject_rate`。
 
 ## 12. RAG 设计
@@ -341,6 +386,7 @@ RAG 用于政策依据和标准话术，不用于最终业务裁决。
 - `handoff_tickets`：人工工单、风险原因、优先级、接管客服、处理状态。
 - `audit_logs`：决策步骤、规则命中、工具调用、Guardrail 拦截、用户确认。
 - `tool_invocations`：工具名、参数摘要、结果、耗时、错误类型、幂等键。
+- `memory_records`：来源类型、可信度、保留范围、注入权限、脱敏内容、policy basis、trace ID。
 - `traces`：请求链路和 span。
 - `metrics_events`：指标原始事件。
 - `evaluation_cases`：固定测试用例、预期结果、实际结果、失败原因。
@@ -670,7 +716,7 @@ Runtime: Production Monitoring
 
 ### 8. Memory Eval
 
-验证多轮会话是否记住必要上下文，是否避免记忆污染。
+验证多轮会话是否记住必要上下文，是否避免记忆污染，包括来源可信度、长期记忆准入、非法写入拒绝和 prompt 注入过滤。
 
 ### 9. Failure Eval
 
@@ -746,7 +792,7 @@ MVP 完成时必须满足：
 - Tool Runtime 七步管线可在审计页查看。
 - Input Guardrail 和 Output Guardrail 生效。
 - RAG 检索政策依据，但不覆盖规则裁决。
-- Memory 受 schema、权限和审计约束。
+- Memory 受 schema、权限、可信度、防污染、注入策略和审计约束。
 - Tracing 可以展示单次请求内部链路。
 - Audit 可以展示高风险写操作证据链。
 - Dashboard 展示核心 AgentOps 指标。
