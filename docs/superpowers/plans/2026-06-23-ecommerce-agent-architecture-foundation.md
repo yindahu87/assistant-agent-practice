@@ -74,6 +74,7 @@ frontend/
   src/api/client.ts
 docs/architecture.md
 docs/technology-stack.md
+docs/testing-strategy.md
 ```
 
 ## Module Boundaries
@@ -658,6 +659,7 @@ Expected: PASS and commit succeeds.
 **Files:**
 - Create: `docs/architecture.md`
 - Verify: `docs/technology-stack.md`
+- Verify: `docs/testing-strategy.md`
 
 - [ ] **Step 1: Verify Chinese technology stack document**
 
@@ -669,7 +671,17 @@ Test-Path 'docs\technology-stack.md'
 
 Expected: `True`. If false, create `docs/technology-stack.md` from this repository's current technology stack document before continuing.
 
-- [ ] **Step 2: Write architecture overview**
+- [ ] **Step 2: Verify testing strategy document**
+
+Run:
+
+```powershell
+Test-Path 'docs\testing-strategy.md'
+```
+
+Expected: `True`. If false, create `docs/testing-strategy.md` from this repository's current testing strategy document before continuing.
+
+- [ ] **Step 3: Write architecture overview**
 
 Create `docs/architecture.md`:
 
@@ -699,21 +711,26 @@ The model cannot execute tools. It may request a tool call, and Tool Runtime dec
 ## Technology Stack
 
 The Chinese technology stack decision matrix lives in `docs/technology-stack.md` and separates MVP dependencies from production enhancements.
+
+## Testing Strategy
+
+The test and eval strategy lives in `docs/testing-strategy.md` and separates Harness Eval, Model Quality Eval, and Production Monitoring.
 ```
 
-- [ ] **Step 3: Verify and commit**
+- [ ] **Step 4: Verify and commit**
 
 Run:
 
 ```powershell
 Test-Path 'docs\architecture.md'
-git add docs/architecture.md docs/technology-stack.md
+git add docs/architecture.md docs/technology-stack.md docs/testing-strategy.md
 git commit -m "docs: add architecture overview"
 ```
 
 Expected: `True` and commit succeeds.
 
 ---
+
 ### Task 6: Frontend Shell Contract
 
 **Files:**
@@ -796,4 +813,5 @@ The architecture foundation is complete when:
 - Frontend shell builds or a dependency download failure is recorded.
 - `docs/architecture.md` exists and matches module boundaries.
 - `docs/technology-stack.md` exists and explains the Chinese layered tech stack.
+- `docs/testing-strategy.md` exists and explains test layers, eval gates, and commands.
 - Git history contains scoped commits for each task.

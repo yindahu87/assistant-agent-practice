@@ -866,6 +866,7 @@ Runtime: Production Monitoring
 
 - `README.md`：项目目标、启动方式、目录结构、MVP 演示路径。
 - `docs/superpowers/specs/2026-06-23-ecommerce-customer-service-agent-design.md`：本需求说明。
+- `docs/testing-strategy.md`：测试分层、Eval 策略、质量门槛和测试命令。
 - `docs/agent-flow.md`：Agent 编排、Guardrails、Tool Runtime 流程。
 - `docs/mock-data.md`：mock 用户、订单、支付、物流、测试用例说明。
 - `docs/evaluation.md`：指标、Dashboard、Alert 和 Eval 说明。
