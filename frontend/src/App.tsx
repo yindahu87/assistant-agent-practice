@@ -96,6 +96,13 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function isLocalApproval(approvalId: string | null): approvalId is string {
+  return Boolean(approvalId?.startsWith("local_approval_"));
+}
+
+function buildLocalApprovalId(orderId: string | null): string {
+  return `local_approval_${orderId ?? "unknown_order"}`;
+}
 function displayValue(value: unknown, fallback = "待查询") {
   if (value === null || value === undefined || value === "") return fallback;
   if (typeof value === "boolean") return value ? "是" : "否";
@@ -141,7 +148,7 @@ export function simulateAgentTurn(input: string): AgentTurn {
     amount,
     requiresApproval,
     toolStatus,
-    approvalId: null,
+    approvalId: requiresApproval ? buildLocalApprovalId(orderId) : null,
     approvalStatus: requiresApproval ? "approval_pending" : "approval_not_required",
     reply,
     auditAction: requiresApproval ? "approval.created" : "tool.ready",
@@ -275,6 +282,26 @@ export function App() {
 
   async function handleApprovalDecision(decision: "approve" | "reject") {
     if (!lastTurn.approvalId) return;
+    if (isLocalApproval(lastTurn.approvalId)) {
+      const approvalStatus = decision === "approve" ? "approval_approved" : "approval_rejected";
+      setExecutionResult(null);
+      setObservabilitySnapshot(null);
+      setLastTurn((current) => ({
+        ...current,
+        approvalStatus,
+        toolStatus: approvalStatus === "approval_approved" ? "ready_to_execute" : "blocked",
+        reply:
+          approvalStatus === "approval_approved"
+            ? "本地人工审批已通过，后续可以进入受控工具执行阶段。"
+            : "本地人工审批已拒绝，Agent 停止自动执行并转人工继续处理。"
+      }));
+      setAuditEvents((current) => [
+        [`audit_${10295 + current.length}`, approvalStatus, "approver", `approval_id=${lastTurn.approvalId}`],
+        ...current.slice(0, 5)
+      ]);
+      return;
+    }
+
     const response = await decideApproval(lastTurn.approvalId, decision, {
       approver_id: "supervisor_1",
       comment: decision === "approve" ? "证据完整，同意继续处理" : "证据不足，拒绝自动处理"
@@ -299,13 +326,37 @@ export function App() {
 
   async function handleExecuteApprovedAction() {
     if (!lastTurn.approvalId) return;
-    const response = await executeApprovedAction(lastTurn.approvalId);
+    let response: ControlledExecutionResponse;
+    if (isLocalApproval(lastTurn.approvalId)) {
+      response = {
+        approval_id: lastTurn.approvalId,
+        trace_id: lastTurn.traceId,
+        tool_name: "execute_refund",
+        status: "success",
+        result: {
+          refund_id: `local_refund_${lastTurn.orderId ?? "unknown_order"}`,
+          order_id: lastTurn.orderId,
+          amount: lastTurn.amount,
+          status: "refund_executed_mock"
+        },
+        idempotency_key: `execute_refund:${lastTurn.approvalId}`,
+        audit_event: {
+          action: "refund.executed",
+          actor: "tool",
+          detail: "local approved execution completed",
+          resource_type: "order",
+          resource_id: lastTurn.orderId
+        }
+      };
+    } else {
+      response = await executeApprovedAction(lastTurn.approvalId);
+      await refreshConversationObservability(selectedCase.id);
+    }
     setExecutionResult(response);
     setAuditEvents((current) => [
       [`audit_${10295 + current.length}`, response.audit_event.action, response.audit_event.actor, `idempotency_key=${response.idempotency_key}`],
       ...current.slice(0, 5)
     ]);
-    await refreshConversationObservability(selectedCase.id);
     if (response.status === "success") {
       setLastTurn((current) => ({
         ...current,

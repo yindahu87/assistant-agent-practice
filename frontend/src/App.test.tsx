@@ -75,4 +75,11 @@ describe("App", () => {
     expect(snapshot.lastTurn.risk).toBe("高");
     expect(snapshot.lastTurn.traceSteps.some(([name]) => name === "Tool Runtime")).toBe(true);
   });
+  it("creates a local HITL approval request for high-risk fallback turns", () => {
+    const snapshot = buildCaseSnapshot("CASE-2406-002");
+
+    expect(snapshot.lastTurn.requiresApproval).toBe(true);
+    expect(snapshot.lastTurn.approvalStatus).toBe("approval_pending");
+    expect(snapshot.lastTurn.approvalId).toBe("local_approval_ORD-20260623-0917");
+  });
 });
