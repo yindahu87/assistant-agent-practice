@@ -4,6 +4,25 @@ export type HealthResponse = {
   environment: string;
 };
 
+
+export type ConversationObservabilityResponse = {
+  conversation_id: string;
+  trace_id: string | null;
+  trace_steps: Array<{
+    name: string;
+    status: string;
+    detail: string;
+  }>;
+  audit_events: Array<{
+    action: string;
+    actor: "agent" | "system" | "tool" | "approver";
+    detail: string;
+    trace_id: string;
+    resource_type?: string | null;
+    resource_id?: string | null;
+  }>;
+  metrics: Record<string, number>;
+};
 export type AgentMessageRequest = {
   conversation_id: string;
   message: string;
@@ -125,4 +144,11 @@ export async function executeApprovedAction(approvalId: string): Promise<Control
     throw new Error(`Approval execution failed with status ${response.status}`);
   }
   return response.json() as Promise<ControlledExecutionResponse>;
+}
+export async function getConversationObservability(conversationId: string): Promise<ConversationObservabilityResponse> {
+  const response = await fetch(`/api/observability/conversations/${conversationId}`);
+  if (!response.ok) {
+    throw new Error(`Conversation observability failed with status ${response.status}`);
+  }
+  return response.json() as Promise<ConversationObservabilityResponse>;
 }

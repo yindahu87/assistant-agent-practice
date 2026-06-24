@@ -1,6 +1,6 @@
 import { FormEvent, useMemo, useState } from "react";
 
-import { AgentMessageResponse, ControlledExecutionResponse, decideApproval, executeApprovedAction, postAgentMessage } from "./api/client";
+import { AgentMessageResponse, ConversationObservabilityResponse, ControlledExecutionResponse, decideApproval, executeApprovedAction, getConversationObservability, postAgentMessage } from "./api/client";
 
 import "./App.css";
 
@@ -228,6 +228,7 @@ export function App() {
   const [question, setQuestion] = useState("");
   const [lastTurn, setLastTurn] = useState<AgentTurn>(() => simulateAgentTurn("订单 328 元，耳机坏了，想退款"));
   const [executionResult, setExecutionResult] = useState<ControlledExecutionResponse | null>(null);
+  const [observabilitySnapshot, setObservabilitySnapshot] = useState<ConversationObservabilityResponse | null>(null);
   const [auditEvents, setAuditEvents] = useState(baseAuditEvents);
 
   const selectedCase = useMemo(
@@ -248,6 +249,8 @@ export function App() {
   const riskReason = lastTurn.risk === "高"
     ? `订单金额 ${displayValue(orderAmount)} 元或风险信号超过 ${displayValue(policyLimit)} 元自动处理边界`
     : `未命中高风险审批条件，当前金额不超过 ${displayValue(policyLimit)} 元自动处理边界`;
+  const displayedAuditEvents = observabilitySnapshot?.audit_events.map((event, index) => [`obs_${index}`, event.action, event.actor, event.detail]) ?? auditEvents;
+  const displayedMetrics = observabilitySnapshot ? Object.entries(observabilitySnapshot.metrics).map(([name, value]) => [name, String(value)]) : metrics;
   const approvalRecommendation = lastTurn.approvalStatus === "approval_approved"
     ? "审批已通过，后续仍需走受控 ToolRuntime 执行。"
     : lastTurn.approvalStatus === "approval_rejected"
@@ -255,6 +258,15 @@ export function App() {
       : lastTurn.requiresApproval
         ? "建议主管基于订单、支付、物流和政策证据判断是否允许继续执行。"
         : "当前不需要人工审批；如命中高风险信号才生成审批单。";
+
+  async function refreshConversationObservability(conversationId: string) {
+    try {
+      const snapshot = await getConversationObservability(conversationId);
+      setObservabilitySnapshot(snapshot);
+    } catch {
+      setObservabilitySnapshot(null);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -268,6 +280,7 @@ export function App() {
       const response = await postAgentMessage({ conversation_id: selectedCase.id, message: text });
       turn = fromBackendTurn(response);
       auditActor = response.audit_event.actor;
+      await refreshConversationObservability(response.conversation_id);
     } catch {
       auditActor = "system";
     }
@@ -297,6 +310,7 @@ export function App() {
       comment: decision === "approve" ? "证据完整，同意继续处理" : "证据不足，拒绝自动处理"
     });
     setExecutionResult(null);
+    setObservabilitySnapshot(null);
     setLastTurn((current) => ({
       ...current,
       approvalStatus: response.approval_status,
@@ -310,6 +324,7 @@ export function App() {
       [`audit_${10295 + current.length}`, response.approval_status, "approver", `approval_id=${response.approval_id}`],
       ...current.slice(0, 5)
     ]);
+    await refreshConversationObservability(response.conversation_id);
   }
 
   async function handleExecuteApprovedAction() {
@@ -320,6 +335,7 @@ export function App() {
       [`audit_${10295 + current.length}`, response.audit_event.action, response.audit_event.actor, `idempotency_key=${response.idempotency_key}`],
       ...current.slice(0, 5)
     ]);
+    await refreshConversationObservability(selectedCase.id);
     if (response.status === "success") {
       setLastTurn((current) => ({
         ...current,
@@ -435,8 +451,8 @@ export function App() {
           </section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Runtime</span><strong>{selectedCase.route}</strong></div><div className="tool-gates">{["registered?", "allowed?", "valid args?", "approval?", "idempotency?", "audit"].map((gate) => <span key={gate}>{gate}</span>)}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Results</span><strong>{lastTurn.orderId ?? "no order"}</strong></div><div className="tool-result-list">{lastTurn.toolCalls.length > 0 ? lastTurn.toolCalls.map((call) => <div className="tool-result-row" key={call.tool_name}><strong>{call.tool_name} · {call.status}</strong><span>args: {JSON.stringify(call.args_masked)}</span><code>{JSON.stringify(call.result_preview)}</code></div>) : Object.entries(lastTurn.toolResults).map(([name, result]) => <div className="tool-result-row" key={name}><strong>{name}</strong><code>{JSON.stringify(result)}</code></div>)}</div></section>
-          <section className="evidence-section"><div className="section-heading"><span>Audit Trail</span><strong>append-only</strong></div><div className="audit-list">{auditEvents.map(([id, action, actor, detail]) => <div className="audit-row" key={id}><span>{id}</span><strong>{action}</strong><small>{actor} · {detail}</small></div>)}</div></section>
-          <section className="evidence-section"><div className="section-heading"><span>Dashboard Metrics</span><strong>alert ready</strong></div><div className="metric-grid">{metrics.map(([name, value]) => <div className="metric" key={name}><span>{name}</span><strong>{value}</strong></div>)}</div></section>
+          <section className="evidence-section"><div className="section-heading"><span>Audit Trail</span><strong>{observabilitySnapshot ? "Observability API" : "append-only"}</strong></div><div className="audit-list">{displayedAuditEvents.map(([id, action, actor, detail]) => <div className="audit-row" key={id}><span>{id}</span><strong>{action}</strong><small>{actor} · {detail}</small></div>)}</div></section>
+          <section className="evidence-section"><div className="section-heading"><span>Dashboard Metrics</span><strong>Observability API</strong></div><div className="metric-grid">{displayedMetrics.map(([name, value]) => <div className="metric" key={name}><span>{name}</span><strong>{value}</strong></div>)}</div></section>
         </aside>
       </main>
     </div>

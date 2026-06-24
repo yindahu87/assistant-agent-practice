@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { decideApproval, executeApprovedAction, getHealth, postAgentMessage } from "./client";
+import { decideApproval, executeApprovedAction, getConversationObservability, getHealth, postAgentMessage } from "./client";
 
 describe("getHealth", () => {
   afterEach(() => {
@@ -122,5 +122,32 @@ describe("executeApprovedAction", () => {
       "/api/approvals/approval_1/execute",
       expect.objectContaining({ method: "POST" })
     );
+  });
+});
+describe("getConversationObservability", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("loads trace audit and metrics for a conversation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          conversation_id: "conv_1",
+          trace_id: "trace_1",
+          trace_steps: [{ name: "Input Guardrail", status: "passed", detail: "ok" }],
+          audit_events: [{ action: "approval.created", actor: "agent", detail: "risk=high", trace_id: "trace_1" }],
+          metrics: { request_count: 1, tool_blocked_count: 1 }
+        })
+      })
+    );
+
+    await expect(getConversationObservability("conv_1")).resolves.toMatchObject({
+      trace_id: "trace_1",
+      metrics: { request_count: 1 }
+    });
+    expect(fetch).toHaveBeenCalledWith("/api/observability/conversations/conv_1");
   });
 });

@@ -23,6 +23,7 @@ describe("App", () => {
     expect(html).toContain("继续执行退款");
     expect(html).toContain("执行结果");
     expect(html).toContain("幂等键");
+    expect(html).toContain("Observability API");
     expect(html).toContain("Audit Trail");
     expect(html).toContain("Guardrails");
     expect(html).toContain("请输入客户问题");
