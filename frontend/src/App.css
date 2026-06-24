@@ -546,3 +546,30 @@ button {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.approval-actions {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.approval-actions strong {
+  min-width: 0;
+  color: #7b4bb3;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.approval-actions button {
+  min-height: 32px;
+  padding: 0 10px;
+  color: #ffffff;
+  border: 0;
+  border-radius: 8px;
+  background: #1c6f78;
+}
+
+.approval-actions button:last-child {
+  background: #9b2d23;
+}

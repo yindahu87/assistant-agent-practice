@@ -124,3 +124,29 @@ def test_agent_message_returns_trace_tool_calls_and_audit_events() -> None:
     assert all(call.status == "success" for call in response.tool_calls)
     assert response.audit_events[-1].action == "approval.created"
     assert response.audit_events[-1].resource_id == "ORD-20260623-0917"
+
+@pytest.mark.anyio
+async def test_agent_message_creates_reviewable_approval_for_high_value_refund() -> None:
+    transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        message_response = await client.post(
+            "/api/agent/message",
+            json={
+                "conversation_id": "conv_approval",
+                "message": "我这个订单有问题，想退款。订单号是 ORD-20260623-0917。",
+            },
+        )
+        approval_id = message_response.json()["approval_id"]
+        approval_response = await client.get(f"/api/approvals/{approval_id}")
+        approve_response = await client.post(
+            f"/api/approvals/{approval_id}/approve",
+            json={"approver_id": "supervisor_1", "comment": "证据完整，同意继续处理"},
+        )
+
+    assert approval_id.startswith("approval_")
+    assert approval_response.status_code == 200
+    assert approval_response.json()["approval_status"] == "approval_pending"
+    assert approval_response.json()["resource_id"] == "ORD-20260623-0917"
+    assert approve_response.status_code == 200
+    assert approve_response.json()["approval_status"] == "approval_approved"
+    assert approve_response.json()["approver_id"] == "supervisor_1"

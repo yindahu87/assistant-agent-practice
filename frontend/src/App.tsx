@@ -1,6 +1,6 @@
 import { FormEvent, useMemo, useState } from "react";
 
-import { AgentMessageResponse, postAgentMessage } from "./api/client";
+import { AgentMessageResponse, decideApproval, postAgentMessage } from "./api/client";
 
 import "./App.css";
 
@@ -37,6 +37,8 @@ export type AgentTurn = {
   amount: number | null;
   requiresApproval: boolean;
   toolStatus: ToolStatus;
+  approvalId: string | null;
+  approvalStatus: string;
   reply: string;
   auditAction: string;
   traceId: string;
@@ -127,6 +129,8 @@ function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
     amount: response.amount,
     requiresApproval: response.requires_approval,
     toolStatus: response.tool_status,
+    approvalId: response.approval_id,
+    approvalStatus: response.approval_status,
     reply: response.reply,
     auditAction: response.audit_event.action,
     traceId: response.trace_id,
@@ -182,6 +186,8 @@ export function simulateAgentTurn(input: string): AgentTurn {
     amount,
     requiresApproval,
     toolStatus,
+    approvalId: null,
+    approvalStatus: requiresApproval ? "approval_pending" : "approval_not_required",
     reply,
     auditAction: requiresApproval ? "approval.created" : "tool.ready",
     traceId: "trace_local",
@@ -219,7 +225,7 @@ export function App() {
   );
 
   const canAutoRefund = lastTurn.toolStatus === "ready_to_execute" && lastTurn.risk !== "高";
-  const approvalState = lastTurn.requiresApproval ? "approval_pending" : "approval_not_required";
+  const approvalState = lastTurn.approvalStatus;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -253,6 +259,27 @@ export function App() {
     ]);
   }
 
+
+  async function handleApprovalDecision(decision: "approve" | "reject") {
+    if (!lastTurn.approvalId) return;
+    const response = await decideApproval(lastTurn.approvalId, decision, {
+      approver_id: "supervisor_1",
+      comment: decision === "approve" ? "证据完整，同意继续处理" : "证据不足，拒绝自动处理"
+    });
+    setLastTurn((current) => ({
+      ...current,
+      approvalStatus: response.approval_status,
+      toolStatus: response.approval_status === "approval_approved" ? "ready_to_execute" : "blocked",
+      reply:
+        response.approval_status === "approval_approved"
+          ? "人工审批已通过，后续可以进入受控工具执行阶段。"
+          : "人工审批已拒绝，Agent 停止自动执行并转人工继续处理。"
+    }));
+    setAuditEvents((current) => [
+      [`audit_${10295 + current.length}`, response.approval_status, "approver", `approval_id=${response.approval_id}`],
+      ...current.slice(0, 5)
+    ]);
+  }
   return (
     <div className="agent-console">
       <header className="topbar">
@@ -322,7 +349,7 @@ export function App() {
               <div><dt>订单</dt><dd>{selectedCase.orderId}</dd></div><div><dt>支付</dt><dd>{selectedCase.paidAt}</dd></div><div><dt>物流</dt><dd>{selectedCase.logistics}</dd></div><div><dt>会员</dt><dd>{selectedCase.memberLevel}</dd></div>
             </dl>
           </section>
-          <section className="evidence-section split"><div><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p></div><div><div className="section-heading compact">HITL Approval</div><p>approval_status: {approvalState}。高金额、投诉、法律、账户异常必须停止自动执行。</p></div></section>
+          <section className="evidence-section split"><div><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p></div><div><div className="section-heading compact">HITL Approval</div><p>approval_status: {approvalState}。高金额、投诉、法律、账户异常必须停止自动执行。</p>{lastTurn.approvalId ? <div className="approval-actions"><strong>{lastTurn.approvalId}</strong><button type="button" onClick={() => handleApprovalDecision("approve")}>批准</button><button type="button" onClick={() => handleApprovalDecision("reject")}>拒绝</button></div> : null}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Runtime</span><strong>{selectedCase.route}</strong></div><div className="tool-gates">{["registered?", "allowed?", "valid args?", "approval?", "idempotency?", "audit"].map((gate) => <span key={gate}>{gate}</span>)}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Results</span><strong>{lastTurn.orderId ?? "no order"}</strong></div><div className="tool-result-list">{lastTurn.toolCalls.length > 0 ? lastTurn.toolCalls.map((call) => <div className="tool-result-row" key={call.tool_name}><strong>{call.tool_name} · {call.status}</strong><span>args: {JSON.stringify(call.args_masked)}</span><code>{JSON.stringify(call.result_preview)}</code></div>) : Object.entries(lastTurn.toolResults).map(([name, result]) => <div className="tool-result-row" key={name}><strong>{name}</strong><code>{JSON.stringify(result)}</code></div>)}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Audit Trail</span><strong>append-only</strong></div><div className="audit-list">{auditEvents.map(([id, action, actor, detail]) => <div className="audit-row" key={id}><span>{id}</span><strong>{action}</strong><small>{actor} · {detail}</small></div>)}</div></section>

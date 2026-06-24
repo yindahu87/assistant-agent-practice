@@ -10,6 +10,22 @@ export type AgentMessageRequest = {
   customer_id?: string;
 };
 
+export type ApprovalResponse = {
+  approval_id: string;
+  trace_id: string;
+  conversation_id: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  tool_name: string;
+  args_masked: Record<string, unknown>;
+  policy_basis: string[];
+  recommendation: string;
+  approval_status: string;
+  approver_id?: string | null;
+  decision_comment?: string | null;
+};
+
 export type AgentMessageResponse = {
   conversation_id: string;
   trace_id: string;
@@ -27,6 +43,7 @@ export type AgentMessageResponse = {
   }>;
   requires_approval: boolean;
   approval_status: string;
+  approval_id: string | null;
   tool_status: "ready_to_execute" | "blocked" | "read_only";
   audit_event: {
     action: string;
@@ -67,4 +84,19 @@ export async function postAgentMessage(payload: AgentMessageRequest): Promise<Ag
     throw new Error(`Agent message failed with status ${response.status}`);
   }
   return response.json() as Promise<AgentMessageResponse>;
+}
+export async function decideApproval(
+  approvalId: string,
+  decision: "approve" | "reject",
+  payload: { approver_id: string; comment: string }
+): Promise<ApprovalResponse> {
+  const response = await fetch(`/api/approvals/${approvalId}/${decision}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) {
+    throw new Error(`Approval decision failed with status ${response.status}`);
+  }
+  return response.json() as Promise<ApprovalResponse>;
 }

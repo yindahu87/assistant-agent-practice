@@ -42,6 +42,7 @@ class AgentMessageResponse(BaseModel):
     tool_calls: list[ToolCallSummary] = Field(default_factory=list)
     requires_approval: bool
     approval_status: str
+    approval_id: str | None = None
     tool_status: Literal["ready_to_execute", "blocked", "read_only"]
     audit_event: AuditEventSummary
     audit_events: list[AuditEventSummary] = Field(default_factory=list)

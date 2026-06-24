@@ -1,6 +1,8 @@
 import re
 from typing import Any
 
+from customer_agent.approval.schemas import ApprovalRequestCreate
+from customer_agent.approval.service import approval_service
 from customer_agent.domain.enums import Intent
 from customer_agent.orchestrator.schemas import (
     AgentMessageRequest,
@@ -111,6 +113,22 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
 
     approval_status = "approval_pending" if requires_approval else "approval_not_required"
     audit_action = "approval.created" if requires_approval else "tool.ready"
+    approval_id = None
+    if requires_approval:
+        approval_request = approval_service.create(
+            ApprovalRequestCreate(
+                trace_id=trace_id,
+                conversation_id=request.conversation_id,
+                action="refund_review",
+                resource_type="order",
+                resource_id=order_id or "unknown_order",
+                tool_name="execute_refund",
+                args_masked={"order_id": order_id, "amount": amount},
+                policy_basis=["refund_policy_v2026_06"],
+                recommendation="高金额或高风险退款必须人工审批后才能继续",
+            )
+        )
+        approval_id = approval_request.approval_id
 
     if requires_approval:
         reply = (
@@ -166,6 +184,7 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
         tool_calls=tool_calls,
         requires_approval=requires_approval,
         approval_status=approval_status,
+        approval_id=approval_id,
         tool_status=tool_status,
         audit_event=AuditEventSummary(action=audit_action, actor="agent", detail=f"intent={intent}; risk={risk}", resource_type="order", resource_id=order_id),
         audit_events=audit_events,

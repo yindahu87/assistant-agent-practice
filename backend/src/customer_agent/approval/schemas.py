@@ -19,6 +19,11 @@ class ApprovalRequestCreate(BaseModel):
     recommendation: str
 
 
+class ApprovalDecisionCreate(BaseModel):
+    approver_id: str
+    comment: str = ""
+
+
 class ApprovalRequest(BaseModel):
     approval_id: str = Field(default_factory=lambda: new_id("approval"))
     trace_id: str
@@ -31,5 +36,8 @@ class ApprovalRequest(BaseModel):
     policy_basis: list[str]
     recommendation: str
     approval_status: ApprovalStatus = ApprovalStatus.APPROVAL_PENDING
+    approver_id: str | None = None
+    decision_comment: str | None = None
+    decided_at: datetime | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     expires_at: datetime = Field(default_factory=lambda: datetime.now(UTC) + timedelta(hours=24))
