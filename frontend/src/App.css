@@ -22,7 +22,8 @@ body {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
 }
 
@@ -605,6 +606,95 @@ button {
 .approval-evidence-row.wide {
   border-color: #b8dfdc;
   background: #eef8f7;
+}
+.approval-workbench {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid #c8d7e8;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.approval-form-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.approval-form-grid label {
+  display: grid;
+  gap: 6px;
+}
+
+.approval-form-grid span {
+  color: #667287;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.approval-form-grid input,
+.approval-form-grid textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  color: #202838;
+  border: 1px solid #d7e4f2;
+  border-radius: 8px;
+  background: #f9fbfd;
+}
+
+.approval-form-grid textarea {
+  min-height: 68px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.approval-form-grid input:focus,
+.approval-form-grid textarea:focus {
+  outline: 2px solid rgba(28, 111, 120, 0.24);
+  border-color: #1c6f78;
+}
+
+.approval-form-grid input:disabled,
+.approval-form-grid textarea:disabled {
+  color: #667287;
+  cursor: not-allowed;
+  background: #eef2f6;
+}
+
+.approval-decision-record {
+  padding: 10px;
+  border: 1px solid #e1e8f1;
+  border-radius: 8px;
+  background: #f9fbfd;
+}
+
+.approval-decision-record dl {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.approval-decision-record dl div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.approval-decision-record dt {
+  color: #667287;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.approval-decision-record dd {
+  min-width: 0;
+  margin: 0;
+  color: #202838;
+  font-size: 12px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
 }
 
 .approval-actions {

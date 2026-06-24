@@ -31,6 +31,13 @@ export type AgentTurn = {
   toolCalls: AgentMessageResponse["tool_calls"];
 };
 
+type ApprovalDecisionRecord = {
+  status: string;
+  approverId: string;
+  comment: string;
+  decidedAt: string;
+};
+
 const baseAuditEvents = [
   ["audit_10291", "input_guard.passed", "system", "pii_masked=true"],
   ["audit_10292", "tool.requested", "agent", "get_order(order_id)"],
@@ -196,6 +203,9 @@ export function App() {
   const [executionResult, setExecutionResult] = useState<ControlledExecutionResponse | null>(null);
   const [observabilitySnapshot, setObservabilitySnapshot] = useState<ConversationObservabilityResponse | null>(null);
   const [auditEvents, setAuditEvents] = useState(baseAuditEvents);
+  const [approverId, setApproverId] = useState("supervisor_1");
+  const [approvalComment, setApprovalComment] = useState("证据完整，同意继续处理");
+  const [approvalDecisionRecord, setApprovalDecisionRecord] = useState<ApprovalDecisionRecord | null>(null);
 
   const selectedCase = useMemo(
     () => cases.find((item) => item.id === selectedCaseId) ?? cases[0],
@@ -235,6 +245,9 @@ export function App() {
     setExecutionResult(null);
     setObservabilitySnapshot(null);
     setAuditEvents(baseAuditEvents);
+    setApproverId("supervisor_1");
+    setApprovalComment("证据完整，同意继续处理");
+    setApprovalDecisionRecord(null);
   }
   async function refreshConversationObservability(conversationId: string) {
     try {
@@ -273,6 +286,9 @@ export function App() {
     });
     setLastTurn(turn);
     setExecutionResult(null);
+    setApproverId("supervisor_1");
+    setApprovalComment("证据完整，同意继续处理");
+    setApprovalDecisionRecord(null);
     setAuditEvents((current) => [
       [`audit_${10295 + current.length}`, turn.auditAction, auditActor, `intent=${turn.intent}; risk=${turn.risk}`],
       ...current.slice(0, 5)
@@ -281,11 +297,22 @@ export function App() {
 
 
   async function handleApprovalDecision(decision: "approve" | "reject") {
-    if (!lastTurn.approvalId) return;
+    if (!lastTurn.approvalId || approvalState !== "approval_pending") return;
+
+    const normalizedApproverId = approverId.trim() || "supervisor_1";
+    const normalizedComment = approvalComment.trim() || (decision === "approve" ? "证据完整，同意继续处理" : "证据不足，拒绝自动处理");
+    const decidedAt = new Date().toLocaleString("zh-CN", { hour12: false });
+
     if (isLocalApproval(lastTurn.approvalId)) {
       const approvalStatus = decision === "approve" ? "approval_approved" : "approval_rejected";
       setExecutionResult(null);
       setObservabilitySnapshot(null);
+      setApprovalDecisionRecord({
+        status: approvalStatus,
+        approverId: normalizedApproverId,
+        comment: normalizedComment,
+        decidedAt
+      });
       setLastTurn((current) => ({
         ...current,
         approvalStatus,
@@ -296,18 +323,24 @@ export function App() {
             : "本地人工审批已拒绝，Agent 停止自动执行并转人工继续处理。"
       }));
       setAuditEvents((current) => [
-        [`audit_${10295 + current.length}`, approvalStatus, "approver", `approval_id=${lastTurn.approvalId}`],
+        [`audit_${10295 + current.length}`, approvalStatus, "approver", `approval_id=${lastTurn.approvalId}; approver=${normalizedApproverId}; comment=${normalizedComment}`],
         ...current.slice(0, 5)
       ]);
       return;
     }
 
     const response = await decideApproval(lastTurn.approvalId, decision, {
-      approver_id: "supervisor_1",
-      comment: decision === "approve" ? "证据完整，同意继续处理" : "证据不足，拒绝自动处理"
+      approver_id: normalizedApproverId,
+      comment: normalizedComment
     });
     setExecutionResult(null);
     setObservabilitySnapshot(null);
+    setApprovalDecisionRecord({
+      status: response.approval_status,
+      approverId: normalizedApproverId,
+      comment: normalizedComment,
+      decidedAt
+    });
     setLastTurn((current) => ({
       ...current,
       approvalStatus: response.approval_status,
@@ -318,12 +351,11 @@ export function App() {
           : "人工审批已拒绝，Agent 停止自动执行并转人工继续处理。"
     }));
     setAuditEvents((current) => [
-      [`audit_${10295 + current.length}`, response.approval_status, "approver", `approval_id=${response.approval_id}`],
+      [`audit_${10295 + current.length}`, response.approval_status, "approver", `approval_id=${response.approval_id}; approver=${normalizedApproverId}; comment=${normalizedComment}`],
       ...current.slice(0, 5)
     ]);
     await refreshConversationObservability(response.conversation_id);
   }
-
   async function handleExecuteApprovedAction() {
     if (!lastTurn.approvalId) return;
     let response: ControlledExecutionResponse;
@@ -453,7 +485,33 @@ export function App() {
               <div className="approval-evidence-row"><span>风险原因</span><strong>{riskReason}</strong></div>
               <div className="approval-evidence-row wide"><span>Agent 建议</span><strong>{approvalRecommendation}</strong></div>
             </div>
-            {lastTurn.approvalId ? <div className="approval-actions"><strong>{lastTurn.approvalId}</strong><button type="button" onClick={() => handleApprovalDecision("approve")} disabled={approvalState !== "approval_pending"}>批准</button><button type="button" onClick={() => handleApprovalDecision("reject")} disabled={approvalState !== "approval_pending"}>拒绝</button></div> : null}
+            <div className="approval-workbench">
+              <div className="section-heading compact">人工审批工作台</div>
+              <div className="approval-form-grid">
+                <label>
+                  <span>审批人</span>
+                  <input value={approverId} onChange={(event) => setApproverId(event.target.value)} disabled={approvalState !== "approval_pending"} placeholder="例如 supervisor_1" />
+                </label>
+                <label>
+                  <span>审批意见</span>
+                  <textarea value={approvalComment} onChange={(event) => setApprovalComment(event.target.value)} disabled={approvalState !== "approval_pending"} placeholder="填写批准或拒绝原因" />
+                </label>
+              </div>
+              <div className="approval-actions">
+                <strong>{lastTurn.approvalId ?? "待审批请求"}</strong>
+                <button type="button" onClick={() => handleApprovalDecision("approve")} disabled={!lastTurn.approvalId || approvalState !== "approval_pending"}>批准</button>
+                <button type="button" onClick={() => handleApprovalDecision("reject")} disabled={!lastTurn.approvalId || approvalState !== "approval_pending"}>拒绝</button>
+              </div>
+              <div className="approval-decision-record">
+                <div className="section-heading compact">审批结果记录</div>
+                <dl>
+                  <div><dt>审批状态</dt><dd>{approvalDecisionRecord?.status ?? approvalState}</dd></div>
+                  <div><dt>审批人</dt><dd>{approvalDecisionRecord?.approverId ?? approverId}</dd></div>
+                  <div><dt>审批时间</dt><dd>{approvalDecisionRecord?.decidedAt ?? "待审批"}</dd></div>
+                  <div><dt>审批意见</dt><dd>{approvalDecisionRecord?.comment ?? "待填写"}</dd></div>
+                </dl>
+              </div>
+            </div>
             <div className="execution-actions">
               <button type="button" onClick={handleExecuteApprovedAction} disabled={!canExecuteApprovedAction}>继续执行退款</button>
               <span>{canExecuteApprovedAction ? "审批已通过，可进入受控执行" : "需要 approval_approved 后才能执行"}</span>

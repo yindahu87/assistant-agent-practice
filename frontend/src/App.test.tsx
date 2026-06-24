@@ -20,6 +20,11 @@ describe("App", () => {
     expect(html).toContain("物流状态");
     expect(html).toContain("政策依据");
     expect(html).toContain("Agent 建议");
+    expect(html).toContain("人工审批工作台");
+    expect(html).toContain("审批人");
+    expect(html).toContain("审批意见");
+    expect(html).toContain("审批时间");
+    expect(html).toContain("审批结果记录");
     expect(html).toContain("继续执行退款");
     expect(html).toContain("执行结果");
     expect(html).toContain("幂等键");
