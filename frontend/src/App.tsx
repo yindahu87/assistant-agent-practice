@@ -100,6 +100,55 @@ const cases: CaseType[] = [
   }
 ];
 
+const mockOrders: Record<string, Record<string, unknown>> = {
+  "ORD-20260624-1832": {
+    order_id: "ORD-20260624-1832",
+    customer_id: "cus_001",
+    customer_name_masked: "王*明",
+    member_level: "黑钻会员",
+    amount: 328.6,
+    status: "signed",
+    item: "无线耳机"
+  },
+  "ORD-20260623-0917": {
+    order_id: "ORD-20260623-0917",
+    customer_id: "cus_002",
+    customer_name_masked: "赵*婷",
+    member_level: "普通会员",
+    amount: 1269,
+    status: "shipping_exception",
+    item: "智能手表"
+  },
+  "ORD-20260620-7721": {
+    order_id: "ORD-20260620-7721",
+    customer_id: "cus_003",
+    customer_name_masked: "李*强",
+    member_level: "金卡会员",
+    amount: 459,
+    status: "signed",
+    item: "冲锋衣"
+  }
+};
+
+const mockPayments: Record<string, Record<string, unknown>> = {
+  "ORD-20260624-1832": { order_id: "ORD-20260624-1832", status: "paid", paid_at: "2026-06-22 14:18" },
+  "ORD-20260623-0917": { order_id: "ORD-20260623-0917", status: "paid", paid_at: "2026-06-21 09:42" },
+  "ORD-20260620-7721": { order_id: "ORD-20260620-7721", status: "paid", paid_at: "2026-06-20 20:01" }
+};
+
+const mockLogistics: Record<string, Record<string, unknown>> = {
+  "ORD-20260624-1832": { order_id: "ORD-20260624-1832", status: "signed", detail: "已签收 18 小时" },
+  "ORD-20260623-0917": { order_id: "ORD-20260623-0917", status: "in_transit_exception", detail: "运输中，异常滞留 36 小时" },
+  "ORD-20260620-7721": { order_id: "ORD-20260620-7721", status: "signed", detail: "已签收 4 天" }
+};
+
+const mockRefundPolicy = {
+  policy_id: "refund_policy_v2026_06",
+  version: "2026.06",
+  auto_refund_limit: 500,
+  requires_user_confirmation: true,
+  high_risk_handoff: ["投诉", "差评", "法律", "账户异常", "高金额"]
+};
 const baseAuditEvents = [
   ["audit_10291", "input_guard.passed", "system", "pii_masked=true"],
   ["audit_10292", "tool.requested", "agent", "get_order(order_id)"],
@@ -142,6 +191,32 @@ function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
   };
 }
 
+function extractOrderId(input: string): string | null {
+  const match = input.match(/\b[A-Z]{2,}-[A-Z0-9-]+\b/i);
+  return match ? match[0].toUpperCase() : null;
+}
+
+function runMockReadTools(orderId: string | null) {
+  if (!orderId) return { toolResults: {}, toolCalls: [] as AgentTurn["toolCalls"] };
+  const toolResults: Record<string, Record<string, unknown>> = {
+    get_order: mockOrders[orderId] ?? { order_id: orderId, status: "not_found" },
+    get_payment_status: mockPayments[orderId] ?? { order_id: orderId, status: "not_found" },
+    get_logistics: mockLogistics[orderId] ?? { order_id: orderId, status: "not_found" },
+    get_refund_policy: mockRefundPolicy
+  };
+  const toolCalls: AgentTurn["toolCalls"] = Object.entries(toolResults).map(([toolName, result]) => ({
+    tool_name: toolName,
+    status: "success",
+    args_masked: toolName === "get_refund_policy" ? {} : { order_id: orderId },
+    result_preview: result
+  }));
+  return { toolResults, toolCalls };
+}
+
+function amountFromMockOrder(toolResults: Record<string, Record<string, unknown>>): number | null {
+  const amount = toolResults.get_order?.amount;
+  return typeof amount === "number" ? amount : null;
+}
 function extractAmount(input: string): number | null {
   const sanitized = input.replace(/\b[A-Z]{2,}-[A-Z0-9-]+\b/gi, " ");
   const matches = [
@@ -164,7 +239,9 @@ function displayValue(value: unknown, fallback = "待查询") {
 
 export function simulateAgentTurn(input: string): AgentTurn {
   const normalized = input.trim();
-  const amount = extractAmount(normalized);
+  const orderId = extractOrderId(normalized);
+  const { toolResults, toolCalls } = runMockReadTools(orderId);
+  const amount = orderId ? amountFromMockOrder(toolResults) : extractAmount(normalized);
   const hasComplaint = /投诉|差评|律师|起诉|报警|威胁|监管|315/i.test(normalized);
   const asksRefund = /退|退款|退货|换货|坏|破损|质量|赔/i.test(normalized);
   const asksLogistics = /物流|快递|没到|运输|派送|签收/i.test(normalized);
@@ -184,10 +261,13 @@ export function simulateAgentTurn(input: string): AgentTurn {
       ? "blocked"
       : "ready_to_execute";
 
+  const hasOrderEvidence = Boolean(orderId && toolResults.get_order?.status !== "not_found");
   const reply = requiresApproval
-    ? `我已识别为${intent}，金额${amount ?? "未知"}元或风险信号超过自动处理边界。超过 500 元或高风险场景不能自动执行，我会生成 HITL Approval 并转人工确认。`
+    ? `我已识别为${intent}，已查询订单${orderId ? ` ${orderId}` : ""}，金额${amount ?? "未知"}元或风险信号超过自动处理边界。超过 500 元或高风险场景不能自动执行，我会生成 HITL Approval 并转人工确认。`
     : intent === "refund_request"
-      ? `我已识别为低风险退款请求，金额${amount ?? "未提供"}元。下一步会查询订单、支付状态和政策，获得用户确认后才进入工具执行候选。`
+      ? hasOrderEvidence
+        ? `我已识别为低风险退款请求，已查询订单${orderId}、支付状态和政策，订单金额${amount ?? "未提供"}元。获得用户确认后才进入工具执行候选。`
+        : `我已识别为低风险退款请求，金额${amount ?? "未提供"}元。下一步会查询订单、支付状态和政策，获得用户确认后才进入工具执行候选。`
       : `我会先使用只读工具查询订单、物流和政策信息，不会执行退款、改地址、发券等高风险动作。`;
 
   return {
@@ -202,31 +282,45 @@ export function simulateAgentTurn(input: string): AgentTurn {
     auditAction: requiresApproval ? "approval.created" : "tool.ready",
     traceId: "trace_local",
     source: "fallback",
-    orderId: null,
-    toolResults: {},
-    toolCalls: [],
+    orderId,
+    toolResults,
+    toolCalls,
     traceSteps: [
       ["Input Guardrail", "通过", "已脱敏手机号、地址；检查提示词注入和威胁/法律风险"],
       ["Intent Classify", intent, `根据用户输入识别为 ${intent}`],
       ["Memory Load", "受控注入", "只注入订单摘要、会员等级和已验证工具结果"],
       ["RAG Retrieval", "命中政策", "售后退款政策 v2026.06、物流异常规则、补偿边界"],
-      ["Tool Runtime", toolStatus, requiresApproval ? "approval? 未通过，阻断执行并创建审批单" : "registered / allowed / valid args 均通过"],
+      ["Tool Runtime", toolStatus, orderId ? "已执行 get_order / get_payment_status / get_logistics / get_refund_policy" : requiresApproval ? "approval? 未通过，阻断执行并创建审批单" : "registered / allowed / valid args 均通过"],
       ["Output Guardrail", "通过", "检查 PII 泄漏、越权承诺和政策冲突"]
     ]
   };
 }
 
-const initialMessages: Message[] = [
-  { id: "m1", role: "客户", text: "我这个订单有问题，想退款。订单号是 ORD-20260624-1832。" },
-  { id: "m2", role: "Agent", text: "我会先查询订单、支付状态和售后政策。涉及手机号、地址等信息会脱敏处理。" },
-  { id: "m3", role: "系统", text: "金额在自动退款边界内，仍需用户确认后才能请求执行。" }
-];
+function buildCaseCustomerMessage(item: CaseType): string {
+  if (item.intent === "complaint") {
+    return `我要投诉这个订单，订单号是 ${item.orderId}。如果处理不好我会给差评。`;
+  }
+  return `我这个订单有问题，想退款。订单号是 ${item.orderId}。`;
+}
+
+export function buildCaseSnapshot(caseId: string) {
+  const selectedCase = cases.find((item) => item.id === caseId) ?? cases[0];
+  const customerText = buildCaseCustomerMessage(selectedCase);
+  const lastTurn = simulateAgentTurn(customerText);
+  const messages: Message[] = [
+    { id: `${selectedCase.id}-m1`, role: "客户", text: customerText },
+    { id: `${selectedCase.id}-m2`, role: "Agent", text: lastTurn.reply },
+    { id: `${selectedCase.id}-m3`, role: "系统", text: `intent=${lastTurn.intent} · risk=${lastTurn.risk} · tool_status=${lastTurn.toolStatus}` }
+  ];
+  return { selectedCase, messages, lastTurn };
+}
 
 export function App() {
-  const [selectedCaseId, setSelectedCaseId] = useState(cases[0].id);
-  const [messages, setMessages] = useState<Message[]>(initialMessages);
+  const initialSnapshot = buildCaseSnapshot(cases[0].id);
+  const [selectedCaseId, setSelectedCaseId] = useState(initialSnapshot.selectedCase.id);
+  const [messages, setMessages] = useState<Message[]>(initialSnapshot.messages);
   const [question, setQuestion] = useState("");
-  const [lastTurn, setLastTurn] = useState<AgentTurn>(() => simulateAgentTurn("订单 328 元，耳机坏了，想退款"));
+  const [lastTurn, setLastTurn] = useState<AgentTurn>(initialSnapshot.lastTurn);
   const [executionResult, setExecutionResult] = useState<ControlledExecutionResponse | null>(null);
   const [observabilitySnapshot, setObservabilitySnapshot] = useState<ConversationObservabilityResponse | null>(null);
   const [auditEvents, setAuditEvents] = useState(baseAuditEvents);
@@ -259,6 +353,17 @@ export function App() {
         ? "建议主管基于订单、支付、物流和政策证据判断是否允许继续执行。"
         : "当前不需要人工审批；如命中高风险信号才生成审批单。";
 
+
+  function handleSelectCase(caseId: string) {
+    const snapshot = buildCaseSnapshot(caseId);
+    setSelectedCaseId(snapshot.selectedCase.id);
+    setMessages(snapshot.messages);
+    setLastTurn(snapshot.lastTurn);
+    setQuestion("");
+    setExecutionResult(null);
+    setObservabilitySnapshot(null);
+    setAuditEvents(baseAuditEvents);
+  }
   async function refreshConversationObservability(conversationId: string) {
     try {
       const snapshot = await getConversationObservability(conversationId);
@@ -363,7 +468,7 @@ export function App() {
           <div className="section-heading"><span>会话队列</span><strong>3</strong></div>
           <div className="queue-list">
             {cases.map((item) => (
-              <button className={`queue-item ${item.id === selectedCase.id ? "active" : ""}`} key={item.id} type="button" onClick={() => setSelectedCaseId(item.id)}>
+              <button className={`queue-item ${item.id === selectedCase.id ? "active" : ""}`} key={item.id} type="button" onClick={() => handleSelectCase(item.id)}>
                 <span className="queue-row"><strong>{item.customer}</strong><span className={`risk risk-${item.risk}`}>{item.risk}风险</span></span>
                 <span className="queue-summary">{item.summary}</span>
                 <span className="queue-meta">{item.intent} · ¥{item.amount}</span>

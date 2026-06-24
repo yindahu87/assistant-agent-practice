@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, simulateAgentTurn } from "./App";
+import { App, buildCaseSnapshot, simulateAgentTurn } from "./App";
 
 describe("App", () => {
   it("renders an interactive ecommerce support agent console", () => {
@@ -42,15 +42,18 @@ describe("App", () => {
     expect(turn.auditAction).toBe("approval.created");
   });
 
-  it("does not use order id digits as refund amount", () => {
+  it("queries mock order tools when an order id is present in fallback mode", () => {
     const turn = simulateAgentTurn("我这个订单有问题，想退款。订单号是 ORD-20260624-1832。");
 
     expect(turn.intent).toBe("refund_request");
-    expect(turn.amount).toBeNull();
+    expect(turn.orderId).toBe("ORD-20260624-1832");
+    expect(turn.amount).toBe(328.6);
     expect(turn.risk).toBe("低");
     expect(turn.requiresApproval).toBe(false);
     expect(turn.toolStatus).toBe("ready_to_execute");
-    expect(turn.reply).toContain("未提供");
+    expect(turn.toolResults.get_order.amount).toBe(328.6);
+    expect(turn.toolResults.get_payment_status.status).toBe("paid");
+    expect(turn.reply).toContain("已查询订单");
   });
 
   it("simulates an agent turn for low-value refunds as an executable candidate", () => {
@@ -61,5 +64,15 @@ describe("App", () => {
     expect(turn.requiresApproval).toBe(false);
     expect(turn.toolStatus).toBe("ready_to_execute");
     expect(turn.reply).toContain("用户确认");
+  });
+  it("builds case-specific messages and tracing when switching queue items", () => {
+    const snapshot = buildCaseSnapshot("CASE-2406-002");
+
+    expect(snapshot.selectedCase.id).toBe("CASE-2406-002");
+    expect(snapshot.messages.map((message) => message.text).join(" ")).toContain("ORD-20260623-0917");
+    expect(snapshot.lastTurn.orderId).toBe("ORD-20260623-0917");
+    expect(snapshot.lastTurn.amount).toBe(1269);
+    expect(snapshot.lastTurn.risk).toBe("高");
+    expect(snapshot.lastTurn.traceSteps.some(([name]) => name === "Tool Runtime")).toBe(true);
   });
 });
