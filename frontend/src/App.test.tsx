@@ -1,10 +1,41 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App } from "./App";
+import { App, simulateAgentTurn } from "./App";
 
 describe("App", () => {
-  it("renders the customer agent console title", () => {
-    expect(renderToStaticMarkup(<App />)).toContain("Customer Agent Console");
+  it("renders an interactive ecommerce support agent console", () => {
+    const html = renderToStaticMarkup(<App />);
+
+    expect(html).toContain("售后 Agent 工作台");
+    expect(html).toContain("500 元自动退款边界");
+    expect(html).toContain("Tool Runtime");
+    expect(html).toContain("HITL Approval");
+    expect(html).toContain("Audit Trail");
+    expect(html).toContain("Guardrails");
+    expect(html).toContain("请输入客户问题");
+    expect(html).toContain("发送问题");
+    expect(html).not.toContain("readOnly");
+  });
+
+  it("simulates an agent turn for high-value refunds with HITL approval", () => {
+    const turn = simulateAgentTurn("我要退 1269 元，物流一直不动");
+
+    expect(turn.intent).toBe("refund_request");
+    expect(turn.risk).toBe("高");
+    expect(turn.requiresApproval).toBe(true);
+    expect(turn.toolStatus).toBe("blocked");
+    expect(turn.reply).toContain("超过 500 元");
+    expect(turn.auditAction).toBe("approval.created");
+  });
+
+  it("simulates an agent turn for low-value refunds as an executable candidate", () => {
+    const turn = simulateAgentTurn("耳机坏了，订单 328 元，想退款");
+
+    expect(turn.intent).toBe("refund_request");
+    expect(turn.risk).toBe("低");
+    expect(turn.requiresApproval).toBe(false);
+    expect(turn.toolStatus).toBe("ready_to_execute");
+    expect(turn.reply).toContain("用户确认");
   });
 });

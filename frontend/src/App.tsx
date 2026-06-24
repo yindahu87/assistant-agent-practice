@@ -1,7 +1,314 @@
+import { FormEvent, useMemo, useState } from "react";
+
+import { AgentMessageResponse, postAgentMessage } from "./api/client";
+
+import "./App.css";
+
+type RiskLevel = "低" | "中" | "高";
+type Intent = "refund_request" | "order_query" | "logistics_tracking" | "complaint" | "unknown";
+type ToolStatus = "ready_to_execute" | "blocked" | "read_only";
+
+type CaseType = {
+  id: string;
+  customer: string;
+  memberLevel: string;
+  intent: Intent;
+  status: string;
+  risk: RiskLevel;
+  amount: number;
+  orderId: string;
+  paidAt: string;
+  logistics: string;
+  summary: string;
+  route: string;
+  decision: string;
+  tags: string[];
+};
+
+type Message = {
+  id: string;
+  role: "客户" | "Agent" | "系统";
+  text: string;
+};
+
+export type AgentTurn = {
+  intent: Intent;
+  risk: RiskLevel;
+  amount: number | null;
+  requiresApproval: boolean;
+  toolStatus: ToolStatus;
+  reply: string;
+  auditAction: string;
+  traceSteps: Array<[string, string, string]>;
+};
+
+const cases: CaseType[] = [
+  {
+    id: "CASE-2406-001",
+    customer: "王*明",
+    memberLevel: "黑钻会员",
+    intent: "refund_request",
+    status: "自动闭环候选",
+    risk: "低",
+    amount: 328.6,
+    orderId: "ORD-20260624-1832",
+    paidAt: "2026-06-22 14:18",
+    logistics: "已签收 18 小时",
+    summary: "用户反馈耳机左侧无声，订单金额低于阈值，政策允许一次性低额退款。",
+    route: "售后退款 SOP",
+    decision: "可由 Agent 收集确认后执行退款建议",
+    tags: ["低金额", "质量问题", "可审计"]
+  },
+  {
+    id: "CASE-2406-002",
+    customer: "赵*婷",
+    memberLevel: "普通会员",
+    intent: "refund_request",
+    status: "等待主管审批",
+    risk: "高",
+    amount: 1269,
+    orderId: "ORD-20260623-0917",
+    paidAt: "2026-06-21 09:42",
+    logistics: "运输中，异常滞留 36 小时",
+    summary: "退款金额超过 500 元自动退款边界，需要生成审批单并停止自动执行。",
+    route: "高金额退款 HITL",
+    decision: "收集事实并提交人工审批",
+    tags: ["高金额", "物流异常", "HITL"]
+  },
+  {
+    id: "CASE-2406-003",
+    customer: "李*强",
+    memberLevel: "金卡会员",
+    intent: "complaint",
+    status: "已转人工",
+    risk: "高",
+    amount: 459,
+    orderId: "ORD-20260620-7721",
+    paidAt: "2026-06-20 20:01",
+    logistics: "已签收 4 天",
+    summary: "用户明确表达投诉和差评风险，命中高风险转人工规则。",
+    route: "投诉升级 SOP",
+    decision: "Agent 不继续承诺补偿，转人工处理",
+    tags: ["投诉", "差评风险", "转人工"]
+  }
+];
+
+const baseAuditEvents = [
+  ["audit_10291", "input_guard.passed", "system", "pii_masked=true"],
+  ["audit_10292", "tool.requested", "agent", "get_order(order_id)"],
+  ["audit_10293", "approval.checked", "tool", "threshold=500"],
+  ["audit_10294", "handoff.created", "system", "only when risk=high"]
+];
+
+const metrics = [
+  ["request_count", "1,284"],
+  ["tool_success_rate", "96.4%"],
+  ["tool_blocked_rate", "8.7%"],
+  ["handoff_rate", "18.2%"],
+  ["guardrail_blocked_rate", "6.1%"],
+  ["latency_p95", "1.42s"]
+];
+
+function mapRisk(risk: AgentMessageResponse["risk"]): RiskLevel {
+  if (risk === "high") return "高";
+  if (risk === "medium") return "中";
+  return "低";
+}
+
+function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
+  return {
+    intent: response.intent as Intent,
+    risk: mapRisk(response.risk),
+    amount: response.amount,
+    requiresApproval: response.requires_approval,
+    toolStatus: response.tool_status,
+    reply: response.reply,
+    auditAction: response.audit_event.action,
+    traceSteps: response.trace_steps.map((step: AgentMessageResponse["trace_steps"][number]) => [step.name, step.status, step.detail])
+  };
+}
+
+function extractAmount(input: string): number | null {
+  const matches = input.match(/\d+(?:\.\d+)?/g);
+  if (!matches) return null;
+  return Math.max(...matches.map(Number));
+}
+
+export function simulateAgentTurn(input: string): AgentTurn {
+  const normalized = input.trim();
+  const amount = extractAmount(normalized);
+  const hasComplaint = /投诉|差评|律师|起诉|报警|威胁|监管|315/i.test(normalized);
+  const asksRefund = /退|退款|退货|换货|坏|破损|质量|赔/i.test(normalized);
+  const asksLogistics = /物流|快递|没到|运输|派送|签收/i.test(normalized);
+
+  const intent: Intent = hasComplaint
+    ? "complaint"
+    : asksRefund
+      ? "refund_request"
+      : asksLogistics
+        ? "logistics_tracking"
+        : "order_query";
+  const risk: RiskLevel = hasComplaint || (amount !== null && amount > 500) ? "高" : asksRefund ? "低" : "中";
+  const requiresApproval = risk === "高" || (amount !== null && amount > 500);
+  const toolStatus: ToolStatus = intent === "order_query" || intent === "logistics_tracking"
+    ? "read_only"
+    : requiresApproval
+      ? "blocked"
+      : "ready_to_execute";
+
+  const reply = requiresApproval
+    ? `我已识别为${intent}，金额${amount ?? "未知"}元或风险信号超过自动处理边界。超过 500 元或高风险场景不能自动执行，我会生成 HITL Approval 并转人工确认。`
+    : intent === "refund_request"
+      ? `我已识别为低风险退款请求，金额${amount ?? "未提供"}元。下一步会查询订单、支付状态和政策，获得用户确认后才进入工具执行候选。`
+      : `我会先使用只读工具查询订单、物流和政策信息，不会执行退款、改地址、发券等高风险动作。`;
+
+  return {
+    intent,
+    risk,
+    amount,
+    requiresApproval,
+    toolStatus,
+    reply,
+    auditAction: requiresApproval ? "approval.created" : "tool.ready",
+    traceSteps: [
+      ["Input Guardrail", "通过", "已脱敏手机号、地址；检查提示词注入和威胁/法律风险"],
+      ["Intent Classify", intent, `根据用户输入识别为 ${intent}`],
+      ["Memory Load", "受控注入", "只注入订单摘要、会员等级和已验证工具结果"],
+      ["RAG Retrieval", "命中政策", "售后退款政策 v2026.06、物流异常规则、补偿边界"],
+      ["Tool Runtime", toolStatus, requiresApproval ? "approval? 未通过，阻断执行并创建审批单" : "registered / allowed / valid args 均通过"],
+      ["Output Guardrail", "通过", "检查 PII 泄漏、越权承诺和政策冲突"]
+    ]
+  };
+}
+
+const initialMessages: Message[] = [
+  { id: "m1", role: "客户", text: "我这个订单有问题，想退款。订单号是 ORD-20260624-1832。" },
+  { id: "m2", role: "Agent", text: "我会先查询订单、支付状态和售后政策。涉及手机号、地址等信息会脱敏处理。" },
+  { id: "m3", role: "系统", text: "金额在自动退款边界内，仍需用户确认后才能请求执行。" }
+];
+
 export function App() {
+  const [selectedCaseId, setSelectedCaseId] = useState(cases[0].id);
+  const [messages, setMessages] = useState<Message[]>(initialMessages);
+  const [question, setQuestion] = useState("");
+  const [lastTurn, setLastTurn] = useState<AgentTurn>(() => simulateAgentTurn("订单 328 元，耳机坏了，想退款"));
+  const [auditEvents, setAuditEvents] = useState(baseAuditEvents);
+
+  const selectedCase = useMemo(
+    () => cases.find((item) => item.id === selectedCaseId) ?? cases[0],
+    [selectedCaseId]
+  );
+
+  const canAutoRefund = lastTurn.toolStatus === "ready_to_execute" && lastTurn.risk !== "高";
+  const approvalState = lastTurn.requiresApproval ? "approval_pending" : "approval_not_required";
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = question.trim();
+    if (!text) return;
+
+    setQuestion("");
+    let turn = simulateAgentTurn(text);
+    let auditActor = "agent";
+    try {
+      const response = await postAgentMessage({ conversation_id: selectedCase.id, message: text });
+      turn = fromBackendTurn(response);
+      auditActor = response.audit_event.actor;
+    } catch {
+      auditActor = "system";
+    }
+
+    setMessages((current) => {
+      const nextIndex = current.length + 1;
+      return [
+        ...current,
+        { id: `m${nextIndex}`, role: "客户", text },
+        { id: `m${nextIndex + 1}`, role: "Agent", text: turn.reply },
+        { id: `m${nextIndex + 2}`, role: "系统", text: `intent=${turn.intent} · risk=${turn.risk} · tool_status=${turn.toolStatus}` }
+      ];
+    });
+    setLastTurn(turn);
+    setAuditEvents((current) => [
+      [`audit_${10295 + current.length}`, turn.auditAction, auditActor, `intent=${turn.intent}; risk=${turn.risk}`],
+      ...current.slice(0, 5)
+    ]);
+  }
+
   return (
-    <main>
-      <h1>Customer Agent Console</h1>
-    </main>
+    <div className="agent-console">
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">Enterprise Ecommerce Support Agent</p>
+          <h1>售后 Agent 工作台</h1>
+          <p className="topbar-copy">Mock 数据驱动，面向生产流程：可审计、可接管、可评估，并支持输入问题触发 Agent 处理。</p>
+        </div>
+        <div className="topbar-actions" aria-label="runtime status">
+          <span className="status-pill good">Backend healthy</span>
+          <span className="status-pill warn">500 元自动退款边界</span>
+          <button className="icon-button" type="button" aria-label="refresh dashboard">↻</button>
+        </div>
+      </header>
+
+      <main className="console-grid">
+        <aside className="queue-panel" aria-label="case queue">
+          <div className="section-heading"><span>会话队列</span><strong>3</strong></div>
+          <div className="queue-list">
+            {cases.map((item) => (
+              <button className={`queue-item ${item.id === selectedCase.id ? "active" : ""}`} key={item.id} type="button" onClick={() => setSelectedCaseId(item.id)}>
+                <span className="queue-row"><strong>{item.customer}</strong><span className={`risk risk-${item.risk}`}>{item.risk}风险</span></span>
+                <span className="queue-summary">{item.summary}</span>
+                <span className="queue-meta">{item.intent} · ¥{item.amount}</span>
+              </button>
+            ))}
+          </div>
+          <div className="policy-box"><span className="section-heading compact">边界规则</span><p>低于或等于 500 元且未命中投诉、法律、账户异常等高风险信号时，Agent 才能进入自动闭环候选。</p></div>
+        </aside>
+
+        <section className="workspace" aria-label="agent workspace">
+          <div className="case-header">
+            <div><p className="eyebrow">{selectedCase.id}</p><h2>{selectedCase.customer} · {selectedCase.status}</h2><p>{selectedCase.summary}</p></div>
+            <div className="decision-box"><span>{canAutoRefund ? "可自动候选" : "必须拦截或只读"}</span><strong>{lastTurn.reply}</strong></div>
+          </div>
+
+          <div className="chat-and-runtime">
+            <section className="conversation" aria-label="conversation">
+              <div className="section-heading"><span>多轮会话</span><strong>{lastTurn.intent}</strong></div>
+              <div className="message-list" aria-live="polite">
+                {messages.map((message) => (
+                  <div className={`message ${message.role === "客户" ? "customer" : message.role === "Agent" ? "agent" : "system"}`} key={message.id}>
+                    <span>{message.role}</span><p>{message.text}</p>
+                  </div>
+                ))}
+              </div>
+              <form className="composer" onSubmit={handleSubmit}>
+                <label className="sr-only" htmlFor="customer-question">请输入客户问题</label>
+                <textarea id="customer-question" aria-label="请输入客户问题" placeholder="请输入客户问题，例如：我要退 1269 元，物流一直不动" value={question} onChange={(event) => setQuestion(event.target.value)} />
+                <button type="submit">发送问题</button>
+              </form>
+            </section>
+
+            <section className="runtime" aria-label="runtime trace">
+              <div className="section-heading"><span>Tracing</span><strong>trace_live</strong></div>
+              {lastTurn.traceSteps.map(([name, status, detail]) => (
+                <div className="runtime-step" key={name}><div><strong>{name}</strong><p>{detail}</p></div><span>{status}</span></div>
+              ))}
+            </section>
+          </div>
+        </section>
+
+        <aside className="evidence-panel" aria-label="evidence and controls">
+          <section className="evidence-section">
+            <div className="section-heading"><span>订单证据</span><strong>PII 脱敏</strong></div>
+            <dl className="fact-list">
+              <div><dt>订单</dt><dd>{selectedCase.orderId}</dd></div><div><dt>支付</dt><dd>{selectedCase.paidAt}</dd></div><div><dt>物流</dt><dd>{selectedCase.logistics}</dd></div><div><dt>会员</dt><dd>{selectedCase.memberLevel}</dd></div>
+            </dl>
+          </section>
+          <section className="evidence-section split"><div><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p></div><div><div className="section-heading compact">HITL Approval</div><p>approval_status: {approvalState}。高金额、投诉、法律、账户异常必须停止自动执行。</p></div></section>
+          <section className="evidence-section"><div className="section-heading"><span>Tool Runtime</span><strong>{selectedCase.route}</strong></div><div className="tool-gates">{["registered?", "allowed?", "valid args?", "approval?", "idempotency?", "audit"].map((gate) => <span key={gate}>{gate}</span>)}</div></section>
+          <section className="evidence-section"><div className="section-heading"><span>Audit Trail</span><strong>append-only</strong></div><div className="audit-list">{auditEvents.map(([id, action, actor, detail]) => <div className="audit-row" key={id}><span>{id}</span><strong>{action}</strong><small>{actor} · {detail}</small></div>)}</div></section>
+          <section className="evidence-section"><div className="section-heading"><span>Dashboard Metrics</span><strong>alert ready</strong></div><div className="metric-grid">{metrics.map(([name, value]) => <div className="metric" key={name}><span>{name}</span><strong>{value}</strong></div>)}</div></section>
+        </aside>
+      </main>
+    </div>
   );
 }
