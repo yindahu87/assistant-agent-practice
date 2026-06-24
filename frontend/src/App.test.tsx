@@ -14,6 +14,12 @@ describe("App", () => {
     expect(html).toContain("Fallback mode");
     expect(html).toContain("trace_local");
     expect(html).toContain("HITL Approval");
+    expect(html).toContain("审批证据");
+    expect(html).toContain("订单金额");
+    expect(html).toContain("支付状态");
+    expect(html).toContain("物流状态");
+    expect(html).toContain("政策依据");
+    expect(html).toContain("Agent 建议");
     expect(html).toContain("Audit Trail");
     expect(html).toContain("Guardrails");
     expect(html).toContain("请输入客户问题");

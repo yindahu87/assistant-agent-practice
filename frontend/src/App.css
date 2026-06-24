@@ -546,9 +546,70 @@ button {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.approval-review {
+  border-color: #c8d7e8;
+  background: #f8fbff;
+}
+
+.approval-id-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid #d7e4f2;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.approval-id-row span,
+.approval-evidence-row span {
+  color: #667287;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.approval-id-row strong {
+  min-width: 0;
+  color: #7b4bb3;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.approval-evidence-grid {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.approval-evidence-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 8px;
+  border: 1px solid #e1e8f1;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.approval-evidence-row strong {
+  min-width: 0;
+  color: #202838;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.approval-evidence-row.wide {
+  border-color: #b8dfdc;
+  background: #eef8f7;
+}
+
 .approval-actions {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
   align-items: center;
   margin-top: 10px;
@@ -562,8 +623,8 @@ button {
 }
 
 .approval-actions button {
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 36px;
+  padding: 0 12px;
   color: #ffffff;
   border: 0;
   border-radius: 8px;
@@ -572,4 +633,9 @@ button {
 
 .approval-actions button:last-child {
   background: #9b2d23;
+}
+
+.approval-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
 }

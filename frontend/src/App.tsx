@@ -152,6 +152,16 @@ function extractAmount(input: string): number | null {
   return Math.max(...matches.map((match) => Number(match[1])));
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function displayValue(value: unknown, fallback = "待查询") {
+  if (value === null || value === undefined || value === "") return fallback;
+  if (typeof value === "boolean") return value ? "是" : "否";
+  return String(value);
+}
+
 export function simulateAgentTurn(input: string): AgentTurn {
   const normalized = input.trim();
   const amount = extractAmount(normalized);
@@ -226,6 +236,23 @@ export function App() {
 
   const canAutoRefund = lastTurn.toolStatus === "ready_to_execute" && lastTurn.risk !== "高";
   const approvalState = lastTurn.approvalStatus;
+  const orderEvidence = asRecord(lastTurn.toolResults.get_order);
+  const paymentEvidence = asRecord(lastTurn.toolResults.get_payment_status);
+  const logisticsEvidence = asRecord(lastTurn.toolResults.get_logistics);
+  const policyEvidence = asRecord(lastTurn.toolResults.get_refund_policy);
+  const orderAmount = lastTurn.amount ?? orderEvidence.amount ?? selectedCase.amount;
+  const policyLimit = policyEvidence.auto_refund_limit ?? 500;
+  const policyId = policyEvidence.policy_id ?? "refund_policy_v2026_06";
+  const riskReason = lastTurn.risk === "高"
+    ? `订单金额 ${displayValue(orderAmount)} 元或风险信号超过 ${displayValue(policyLimit)} 元自动处理边界`
+    : `未命中高风险审批条件，当前金额不超过 ${displayValue(policyLimit)} 元自动处理边界`;
+  const approvalRecommendation = lastTurn.approvalStatus === "approval_approved"
+    ? "审批已通过，后续仍需走受控 ToolRuntime 执行。"
+    : lastTurn.approvalStatus === "approval_rejected"
+      ? "审批已拒绝，停止自动执行并转人工继续处理。"
+      : lastTurn.requiresApproval
+        ? "建议主管基于订单、支付、物流和政策证据判断是否允许继续执行。"
+        : "当前不需要人工审批；如命中高风险信号才生成审批单。";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -349,7 +376,28 @@ export function App() {
               <div><dt>订单</dt><dd>{selectedCase.orderId}</dd></div><div><dt>支付</dt><dd>{selectedCase.paidAt}</dd></div><div><dt>物流</dt><dd>{selectedCase.logistics}</dd></div><div><dt>会员</dt><dd>{selectedCase.memberLevel}</dd></div>
             </dl>
           </section>
-          <section className="evidence-section split"><div><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p></div><div><div className="section-heading compact">HITL Approval</div><p>approval_status: {approvalState}。高金额、投诉、法律、账户异常必须停止自动执行。</p>{lastTurn.approvalId ? <div className="approval-actions"><strong>{lastTurn.approvalId}</strong><button type="button" onClick={() => handleApprovalDecision("approve")}>批准</button><button type="button" onClick={() => handleApprovalDecision("reject")}>拒绝</button></div> : null}</div></section>
+          <section className="evidence-section"><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p></section>
+          <section className="evidence-section approval-review">
+            <div className="section-heading"><span>HITL Approval</span><strong>{approvalState}</strong></div>
+            <p>高金额、投诉、法律、账户异常必须停止自动执行。审批人需要先看完整业务证据，再决定批准或拒绝。</p>
+            <div className="approval-id-row"><span>审批单</span><strong>{lastTurn.approvalId ?? "待审批请求"}</strong></div>
+            <div className="approval-evidence-grid" aria-label="审批证据">
+              <div className="approval-evidence-row"><span>审批证据</span><strong>{lastTurn.traceId}</strong></div>
+              <div className="approval-evidence-row"><span>订单号</span><strong>{lastTurn.orderId ?? selectedCase.orderId}</strong></div>
+              <div className="approval-evidence-row"><span>客户</span><strong>{displayValue(orderEvidence.customer_name_masked, selectedCase.customer)}</strong></div>
+              <div className="approval-evidence-row"><span>会员等级</span><strong>{displayValue(orderEvidence.member_level, selectedCase.memberLevel)}</strong></div>
+              <div className="approval-evidence-row"><span>商品</span><strong>{displayValue(orderEvidence.item, "待查询")}</strong></div>
+              <div className="approval-evidence-row"><span>订单金额</span><strong>{displayValue(orderAmount)} 元</strong></div>
+              <div className="approval-evidence-row"><span>支付状态</span><strong>{displayValue(paymentEvidence.status, "待查询")}</strong></div>
+              <div className="approval-evidence-row"><span>支付时间</span><strong>{displayValue(paymentEvidence.paid_at, selectedCase.paidAt)}</strong></div>
+              <div className="approval-evidence-row"><span>物流状态</span><strong>{displayValue(logisticsEvidence.status, "待查询")}</strong></div>
+              <div className="approval-evidence-row"><span>物流详情</span><strong>{displayValue(logisticsEvidence.detail, selectedCase.logistics)}</strong></div>
+              <div className="approval-evidence-row"><span>政策依据</span><strong>{displayValue(policyId)} / {displayValue(policyLimit)} 元</strong></div>
+              <div className="approval-evidence-row"><span>风险原因</span><strong>{riskReason}</strong></div>
+              <div className="approval-evidence-row wide"><span>Agent 建议</span><strong>{approvalRecommendation}</strong></div>
+            </div>
+            {lastTurn.approvalId ? <div className="approval-actions"><strong>{lastTurn.approvalId}</strong><button type="button" onClick={() => handleApprovalDecision("approve")} disabled={approvalState !== "approval_pending"}>批准</button><button type="button" onClick={() => handleApprovalDecision("reject")} disabled={approvalState !== "approval_pending"}>拒绝</button></div> : null}
+          </section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Runtime</span><strong>{selectedCase.route}</strong></div><div className="tool-gates">{["registered?", "allowed?", "valid args?", "approval?", "idempotency?", "audit"].map((gate) => <span key={gate}>{gate}</span>)}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Results</span><strong>{lastTurn.orderId ?? "no order"}</strong></div><div className="tool-result-list">{lastTurn.toolCalls.length > 0 ? lastTurn.toolCalls.map((call) => <div className="tool-result-row" key={call.tool_name}><strong>{call.tool_name} · {call.status}</strong><span>args: {JSON.stringify(call.args_masked)}</span><code>{JSON.stringify(call.result_preview)}</code></div>) : Object.entries(lastTurn.toolResults).map(([name, result]) => <div className="tool-result-row" key={name}><strong>{name}</strong><code>{JSON.stringify(result)}</code></div>)}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Audit Trail</span><strong>append-only</strong></div><div className="audit-list">{auditEvents.map(([id, action, actor, detail]) => <div className="audit-row" key={id}><span>{id}</span><strong>{action}</strong><small>{actor} · {detail}</small></div>)}</div></section>
