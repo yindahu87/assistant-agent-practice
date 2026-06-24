@@ -25,6 +25,22 @@ export type ApprovalResponse = {
   approver_id?: string | null;
   decision_comment?: string | null;
 };
+export type ControlledExecutionResponse = {
+  approval_id: string;
+  trace_id: string;
+  tool_name: string;
+  status: "success" | "blocked";
+  block_reason?: string | null;
+  result?: Record<string, unknown> | null;
+  idempotency_key: string;
+  audit_event: {
+    action: string;
+    actor: "tool" | "system";
+    detail: string;
+    resource_type?: string | null;
+    resource_id?: string | null;
+  };
+};
 
 export type AgentMessageResponse = {
   conversation_id: string;
@@ -99,4 +115,14 @@ export async function decideApproval(
     throw new Error(`Approval decision failed with status ${response.status}`);
   }
   return response.json() as Promise<ApprovalResponse>;
+}
+export async function executeApprovedAction(approvalId: string): Promise<ControlledExecutionResponse> {
+  const response = await fetch(`/api/approvals/${approvalId}/execute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" }
+  });
+  if (!response.ok) {
+    throw new Error(`Approval execution failed with status ${response.status}`);
+  }
+  return response.json() as Promise<ControlledExecutionResponse>;
 }

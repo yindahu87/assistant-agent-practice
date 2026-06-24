@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { decideApproval, getHealth, postAgentMessage } from "./client";
+import { decideApproval, executeApprovedAction, getHealth, postAgentMessage } from "./client";
 
 describe("getHealth", () => {
   afterEach(() => {
@@ -88,6 +88,38 @@ describe("decideApproval", () => {
     ).resolves.toMatchObject({ approval_status: "approval_approved" });
     expect(fetch).toHaveBeenCalledWith(
       "/api/approvals/approval_1/approve",
+      expect.objectContaining({ method: "POST" })
+    );
+  });
+});
+describe("executeApprovedAction", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("continues an approved action through the controlled execution endpoint", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          approval_id: "approval_1",
+          tool_name: "execute_refund",
+          status: "success",
+          result: { refund_id: "refund_1", order_id: "ORD-20260623-0917", amount: 1269 },
+          idempotency_key: "execute_refund:approval_1",
+          audit_event: { action: "refund.executed", actor: "tool", detail: "approved execution completed" }
+        })
+      })
+    );
+
+    await expect(executeApprovedAction("approval_1")).resolves.toMatchObject({
+      status: "success",
+      tool_name: "execute_refund",
+      result: { refund_id: "refund_1" }
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/approvals/approval_1/execute",
       expect.objectContaining({ method: "POST" })
     );
   });

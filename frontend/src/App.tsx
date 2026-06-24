@@ -1,6 +1,6 @@
 import { FormEvent, useMemo, useState } from "react";
 
-import { AgentMessageResponse, decideApproval, postAgentMessage } from "./api/client";
+import { AgentMessageResponse, ControlledExecutionResponse, decideApproval, executeApprovedAction, postAgentMessage } from "./api/client";
 
 import "./App.css";
 
@@ -227,6 +227,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [question, setQuestion] = useState("");
   const [lastTurn, setLastTurn] = useState<AgentTurn>(() => simulateAgentTurn("订单 328 元，耳机坏了，想退款"));
+  const [executionResult, setExecutionResult] = useState<ControlledExecutionResponse | null>(null);
   const [auditEvents, setAuditEvents] = useState(baseAuditEvents);
 
   const selectedCase = useMemo(
@@ -236,6 +237,7 @@ export function App() {
 
   const canAutoRefund = lastTurn.toolStatus === "ready_to_execute" && lastTurn.risk !== "高";
   const approvalState = lastTurn.approvalStatus;
+  const canExecuteApprovedAction = Boolean(lastTurn.approvalId) && approvalState === "approval_approved" && executionResult?.status !== "success";
   const orderEvidence = asRecord(lastTurn.toolResults.get_order);
   const paymentEvidence = asRecord(lastTurn.toolResults.get_payment_status);
   const logisticsEvidence = asRecord(lastTurn.toolResults.get_logistics);
@@ -280,6 +282,7 @@ export function App() {
       ];
     });
     setLastTurn(turn);
+    setExecutionResult(null);
     setAuditEvents((current) => [
       [`audit_${10295 + current.length}`, turn.auditAction, auditActor, `intent=${turn.intent}; risk=${turn.risk}`],
       ...current.slice(0, 5)
@@ -293,6 +296,7 @@ export function App() {
       approver_id: "supervisor_1",
       comment: decision === "approve" ? "证据完整，同意继续处理" : "证据不足，拒绝自动处理"
     });
+    setExecutionResult(null);
     setLastTurn((current) => ({
       ...current,
       approvalStatus: response.approval_status,
@@ -306,6 +310,22 @@ export function App() {
       [`audit_${10295 + current.length}`, response.approval_status, "approver", `approval_id=${response.approval_id}`],
       ...current.slice(0, 5)
     ]);
+  }
+
+  async function handleExecuteApprovedAction() {
+    if (!lastTurn.approvalId) return;
+    const response = await executeApprovedAction(lastTurn.approvalId);
+    setExecutionResult(response);
+    setAuditEvents((current) => [
+      [`audit_${10295 + current.length}`, response.audit_event.action, response.audit_event.actor, `idempotency_key=${response.idempotency_key}`],
+      ...current.slice(0, 5)
+    ]);
+    if (response.status === "success") {
+      setLastTurn((current) => ({
+        ...current,
+        reply: "受控退款工具已执行完成，结果已写入执行结果和审计链。"
+      }));
+    }
   }
   return (
     <div className="agent-console">
@@ -397,6 +417,21 @@ export function App() {
               <div className="approval-evidence-row wide"><span>Agent 建议</span><strong>{approvalRecommendation}</strong></div>
             </div>
             {lastTurn.approvalId ? <div className="approval-actions"><strong>{lastTurn.approvalId}</strong><button type="button" onClick={() => handleApprovalDecision("approve")} disabled={approvalState !== "approval_pending"}>批准</button><button type="button" onClick={() => handleApprovalDecision("reject")} disabled={approvalState !== "approval_pending"}>拒绝</button></div> : null}
+            <div className="execution-actions">
+              <button type="button" onClick={handleExecuteApprovedAction} disabled={!canExecuteApprovedAction}>继续执行退款</button>
+              <span>{canExecuteApprovedAction ? "审批已通过，可进入受控执行" : "需要 approval_approved 后才能执行"}</span>
+            </div>
+            <div className="execution-result" aria-label="执行结果">
+              <div className="section-heading compact">执行结果</div>
+              <dl>
+                <div><dt>状态</dt><dd>{executionResult?.status ?? "待执行"}</dd></div>
+                <div><dt>工具</dt><dd>{executionResult?.tool_name ?? "execute_refund"}</dd></div>
+                <div><dt>退款单</dt><dd>{displayValue(executionResult?.result?.refund_id, "待生成")}</dd></div>
+                <div><dt>幂等键</dt><dd>{executionResult?.idempotency_key ?? (lastTurn.approvalId ? `execute_refund:${lastTurn.approvalId}` : "待审批")}</dd></div>
+                <div><dt>审计动作</dt><dd>{executionResult?.audit_event.action ?? "待写入"}</dd></div>
+                <div><dt>阻断原因</dt><dd>{executionResult?.block_reason ?? "无"}</dd></div>
+              </dl>
+            </div>
           </section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Runtime</span><strong>{selectedCase.route}</strong></div><div className="tool-gates">{["registered?", "allowed?", "valid args?", "approval?", "idempotency?", "audit"].map((gate) => <span key={gate}>{gate}</span>)}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Results</span><strong>{lastTurn.orderId ?? "no order"}</strong></div><div className="tool-result-list">{lastTurn.toolCalls.length > 0 ? lastTurn.toolCalls.map((call) => <div className="tool-result-row" key={call.tool_name}><strong>{call.tool_name} · {call.status}</strong><span>args: {JSON.stringify(call.args_masked)}</span><code>{JSON.stringify(call.result_preview)}</code></div>) : Object.entries(lastTurn.toolResults).map(([name, result]) => <div className="tool-result-row" key={name}><strong>{name}</strong><code>{JSON.stringify(result)}</code></div>)}</div></section>

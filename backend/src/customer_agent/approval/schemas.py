@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -41,3 +41,21 @@ class ApprovalRequest(BaseModel):
     decided_at: datetime | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     expires_at: datetime = Field(default_factory=lambda: datetime.now(UTC) + timedelta(hours=24))
+
+class ControlledToolAuditEvent(BaseModel):
+    action: str
+    actor: Literal["tool", "system"]
+    detail: str
+    resource_type: str | None = None
+    resource_id: str | None = None
+
+
+class ControlledToolExecutionResponse(BaseModel):
+    approval_id: str
+    trace_id: str
+    tool_name: str
+    status: str
+    block_reason: str | None = None
+    result: dict[str, Any] | None = None
+    idempotency_key: str
+    audit_event: ControlledToolAuditEvent

@@ -1,7 +1,9 @@
 from fastapi import APIRouter, HTTPException
 
-from customer_agent.approval.schemas import ApprovalDecisionCreate, ApprovalRequest
+from customer_agent.approval.execution import approval_execution_service
+from customer_agent.approval.schemas import ApprovalDecisionCreate, ApprovalRequest, ControlledToolExecutionResponse
 from customer_agent.approval.service import approval_service
+from customer_agent.domain.enums import ApprovalStatus
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
@@ -28,3 +30,12 @@ def reject_approval(approval_id: str, payload: ApprovalDecisionCreate) -> Approv
     if approval is None:
         raise HTTPException(status_code=404, detail="approval_not_found")
     return approval
+
+@router.post("/{approval_id}/execute")
+def execute_approved_action(approval_id: str) -> ControlledToolExecutionResponse:
+    approval = approval_service.get(approval_id)
+    if approval is None:
+        raise HTTPException(status_code=404, detail="approval_not_found")
+    if approval.approval_status != ApprovalStatus.APPROVAL_APPROVED:
+        raise HTTPException(status_code=409, detail="approval_not_approved")
+    return approval_execution_service.execute(approval)

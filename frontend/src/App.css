@@ -639,3 +639,64 @@ button {
   cursor: not-allowed;
   opacity: 0.52;
 }
+
+.execution-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.execution-actions button {
+  min-height: 38px;
+  color: #ffffff;
+  border: 0;
+  border-radius: 8px;
+  background: #244f9e;
+  font-weight: 900;
+}
+
+.execution-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
+.execution-actions span {
+  color: #667287;
+  font-size: 12px;
+}
+
+.execution-result {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid #d7e4f2;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.execution-result dl {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.execution-result dl div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.execution-result dt {
+  color: #667287;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.execution-result dd {
+  min-width: 0;
+  margin: 0;
+  color: #202838;
+  font-size: 12px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}

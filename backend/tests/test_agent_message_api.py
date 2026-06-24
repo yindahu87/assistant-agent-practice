@@ -150,3 +150,65 @@ async def test_agent_message_creates_reviewable_approval_for_high_value_refund()
     assert approve_response.status_code == 200
     assert approve_response.json()["approval_status"] == "approval_approved"
     assert approve_response.json()["approver_id"] == "supervisor_1"
+@pytest.mark.anyio
+async def test_approved_refund_can_continue_to_controlled_execution_once() -> None:
+    transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        message_response = await client.post(
+            "/api/agent/message",
+            json={
+                "conversation_id": "conv_execute",
+                "message": "我这个订单有问题，想退款。订单号是 ORD-20260623-0917。",
+            },
+        )
+        approval_id = message_response.json()["approval_id"]
+        blocked_response = await client.post(f"/api/approvals/{approval_id}/execute")
+        await client.post(
+            f"/api/approvals/{approval_id}/approve",
+            json={"approver_id": "supervisor_1", "comment": "证据完整，同意继续处理"},
+        )
+        execute_response = await client.post(f"/api/approvals/{approval_id}/execute")
+        duplicate_response = await client.post(f"/api/approvals/{approval_id}/execute")
+
+    assert blocked_response.status_code == 409
+    assert blocked_response.json()["detail"] == "approval_not_approved"
+
+    assert execute_response.status_code == 200
+    executed = execute_response.json()
+    assert executed["status"] == "success"
+    assert executed["tool_name"] == "execute_refund"
+    assert executed["approval_id"] == approval_id
+    assert executed["idempotency_key"] == f"execute_refund:{approval_id}"
+    assert executed["result"]["refund_id"].startswith("refund_")
+    assert executed["result"]["order_id"] == "ORD-20260623-0917"
+    assert executed["result"]["amount"] == 1269
+    assert executed["audit_event"]["action"] == "refund.executed"
+    assert executed["audit_event"]["actor"] == "tool"
+
+    assert duplicate_response.status_code == 200
+    duplicate = duplicate_response.json()
+    assert duplicate["status"] == "blocked"
+    assert duplicate["block_reason"] == "idempotency_key_reused"
+    assert duplicate["audit_event"]["action"] == "refund.blocked"
+
+
+@pytest.mark.anyio
+async def test_rejected_approval_cannot_execute_refund() -> None:
+    transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        message_response = await client.post(
+            "/api/agent/message",
+            json={
+                "conversation_id": "conv_reject_execute",
+                "message": "我这个订单有问题，想退款。订单号是 ORD-20260623-0917。",
+            },
+        )
+        approval_id = message_response.json()["approval_id"]
+        await client.post(
+            f"/api/approvals/{approval_id}/reject",
+            json={"approver_id": "supervisor_1", "comment": "证据不足"},
+        )
+        execute_response = await client.post(f"/api/approvals/{approval_id}/execute")
+
+    assert execute_response.status_code == 409
+    assert execute_response.json()["detail"] == "approval_not_approved"
