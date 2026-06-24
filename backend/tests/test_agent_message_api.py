@@ -73,8 +73,32 @@ def test_agent_message_does_not_treat_order_id_as_amount() -> None:
     )
 
     assert response.intent == "refund_request"
-    assert response.amount is None
+    assert response.amount == 328.6
     assert response.risk == "low"
     assert response.requires_approval is False
     assert response.tool_status == "ready_to_execute"
-    assert "未提供" in response.reply
+    assert "328.6" in response.reply
+
+@pytest.mark.anyio
+async def test_agent_message_uses_mock_order_tools_when_order_id_is_present() -> None:
+    transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/api/agent/message",
+            json={
+                "conversation_id": "conv_1",
+                "message": "我这个订单有问题，想退款。订单号是 ORD-20260623-0917。",
+            },
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["order_id"] == "ORD-20260623-0917"
+    assert body["amount"] == 1269
+    assert body["risk"] == "high"
+    assert body["tool_status"] == "blocked"
+    assert body["approval_status"] == "approval_pending"
+    assert body["tool_results"]["get_order"]["order_id"] == "ORD-20260623-0917"
+    assert body["tool_results"]["get_payment_status"]["status"] == "paid"
+    assert body["tool_results"]["get_logistics"]["status"] == "in_transit_exception"
+    assert body["tool_results"]["get_refund_policy"]["auto_refund_limit"] == 500

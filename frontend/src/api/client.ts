@@ -16,6 +16,8 @@ export type AgentMessageResponse = {
   intent: string;
   risk: "low" | "medium" | "high";
   amount: number | null;
+  order_id: string | null;
+  tool_results: Record<string, Record<string, unknown>>;
   requires_approval: boolean;
   approval_status: string;
   tool_status: "ready_to_execute" | "blocked" | "read_only";

@@ -523,3 +523,26 @@ button {
   white-space: nowrap;
   border: 0;
 }
+.tool-result-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.tool-result-row {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid #dde5ee;
+  border-radius: 8px;
+  background: #f9fbfd;
+}
+
+.tool-result-row code {
+  max-height: 92px;
+  overflow: auto;
+  color: #38445a;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

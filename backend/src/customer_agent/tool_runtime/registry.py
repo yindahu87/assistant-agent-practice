@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from customer_agent.domain.enums import ToolRiskLevel
 
@@ -10,6 +12,7 @@ class ToolDefinition:
     required_args: set[str]
     requires_user_confirmation: bool
     requires_human_approval: bool
+    handler: Callable[[dict[str, Any]], Any] | None = None
 
 
 class ToolRegistry:

@@ -10,6 +10,7 @@ describe("App", () => {
     expect(html).toContain("售后 Agent 工作台");
     expect(html).toContain("500 元自动退款边界");
     expect(html).toContain("Tool Runtime");
+    expect(html).toContain("Tool Results");
     expect(html).toContain("HITL Approval");
     expect(html).toContain("Audit Trail");
     expect(html).toContain("Guardrails");

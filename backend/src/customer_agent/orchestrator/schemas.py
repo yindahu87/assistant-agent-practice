@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -27,6 +27,8 @@ class AgentMessageResponse(BaseModel):
     intent: str
     risk: Literal["low", "medium", "high"]
     amount: float | None
+    order_id: str | None = None
+    tool_results: dict[str, Any] = Field(default_factory=dict)
     requires_approval: bool
     approval_status: str
     tool_status: Literal["ready_to_execute", "blocked", "read_only"]

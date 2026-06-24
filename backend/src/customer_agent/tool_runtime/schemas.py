@@ -21,3 +21,4 @@ class ToolCallResult(BaseModel):
     tool_name: str
     block_reason: str | None = None
     audit_required: bool = True
+    result: Any | None = None

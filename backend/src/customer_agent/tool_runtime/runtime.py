@@ -22,7 +22,13 @@ class ToolRuntime:
             and request.approval_status != ApprovalStatus.APPROVAL_APPROVED
         ):
             return self._blocked(request, "approval_required")
-        return ToolCallResult(status="ready_to_execute", tool_name=request.tool_name)
+        if definition.handler is None:
+            return ToolCallResult(status="ready_to_execute", tool_name=request.tool_name)
+        return ToolCallResult(
+            status="success",
+            tool_name=request.tool_name,
+            result=definition.handler(request.args),
+        )
 
     def _blocked(self, request: ToolCallRequest, reason: str) -> ToolCallResult:
         return ToolCallResult(status="blocked", tool_name=request.tool_name, block_reason=reason)
