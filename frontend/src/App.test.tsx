@@ -29,6 +29,17 @@ describe("App", () => {
     expect(turn.auditAction).toBe("approval.created");
   });
 
+  it("does not use order id digits as refund amount", () => {
+    const turn = simulateAgentTurn("我这个订单有问题，想退款。订单号是 ORD-20260624-1832。");
+
+    expect(turn.intent).toBe("refund_request");
+    expect(turn.amount).toBeNull();
+    expect(turn.risk).toBe("低");
+    expect(turn.requiresApproval).toBe(false);
+    expect(turn.toolStatus).toBe("ready_to_execute");
+    expect(turn.reply).toContain("未提供");
+  });
+
   it("simulates an agent turn for low-value refunds as an executable candidate", () => {
     const turn = simulateAgentTurn("耳机坏了，订单 328 元，想退款");
 

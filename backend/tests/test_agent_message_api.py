@@ -60,3 +60,21 @@ def test_agent_message_prioritizes_refund_over_logistics_when_refund_word_exists
     assert response.intent == "refund_request"
     assert response.requires_approval is True
     assert response.tool_status == "blocked"
+
+def test_agent_message_does_not_treat_order_id_as_amount() -> None:
+    from customer_agent.orchestrator.mock_agent import simulate_agent_message
+    from customer_agent.orchestrator.schemas import AgentMessageRequest
+
+    response = simulate_agent_message(
+        AgentMessageRequest(
+            conversation_id="conv_1",
+            message="我这个订单有问题，想退款。订单号是 ORD-20260624-1832。",
+        )
+    )
+
+    assert response.intent == "refund_request"
+    assert response.amount is None
+    assert response.risk == "low"
+    assert response.requires_approval is False
+    assert response.tool_status == "ready_to_execute"
+    assert "未提供" in response.reply

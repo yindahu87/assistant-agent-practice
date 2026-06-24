@@ -7,14 +7,17 @@ from customer_agent.orchestrator.schemas import (
     TraceStep,
 )
 
-_AMOUNT_RE = re.compile(r"\d+(?:\.\d+)?")
+_ORDER_ID_RE = re.compile(r"\b[A-Z]{2,}-[A-Z0-9-]+\b", re.IGNORECASE)
+_AMOUNT_WITH_UNIT_RE = re.compile(r"(?<![A-Z0-9-])(\d+(?:\.\d+)?)\s*(?:元|块|rmb|RMB|¥)", re.IGNORECASE)
+_AMOUNT_WITH_CONTEXT_RE = re.compile(r"(?:金额|退款|退|赔|补偿)\D{0,8}(\d+(?:\.\d+)?)", re.IGNORECASE)
 _HIGH_RISK_RE = re.compile(r"投诉|差评|律师|起诉|报警|威胁|监管|315", re.IGNORECASE)
 _REFUND_RE = re.compile(r"退|退款|退货|换货|坏|破损|质量|赔", re.IGNORECASE)
 _LOGISTICS_RE = re.compile(r"物流|快递|没到|运输|派送|签收", re.IGNORECASE)
 
 
 def _extract_amount(message: str) -> float | None:
-    matches = _AMOUNT_RE.findall(message)
+    sanitized = _ORDER_ID_RE.sub(" ", message)
+    matches = [*_AMOUNT_WITH_UNIT_RE.findall(sanitized), *_AMOUNT_WITH_CONTEXT_RE.findall(sanitized)]
     if not matches:
         return None
     return max(float(value) for value in matches)

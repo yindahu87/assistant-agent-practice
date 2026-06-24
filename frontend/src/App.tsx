@@ -129,9 +129,13 @@ function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
 }
 
 function extractAmount(input: string): number | null {
-  const matches = input.match(/\d+(?:\.\d+)?/g);
-  if (!matches) return null;
-  return Math.max(...matches.map(Number));
+  const sanitized = input.replace(/\b[A-Z]{2,}-[A-Z0-9-]+\b/gi, " ");
+  const matches = [
+    ...sanitized.matchAll(/(?<![A-Z0-9-])(\d+(?:\.\d+)?)\s*(?:元|块|rmb|RMB|¥)/gi),
+    ...sanitized.matchAll(/(?:金额|退款|退|赔|补偿)\D{0,8}(\d+(?:\.\d+)?)/gi)
+  ];
+  if (matches.length === 0) return null;
+  return Math.max(...matches.map((match) => Number(match[1])));
 }
 
 export function simulateAgentTurn(input: string): AgentTurn {
