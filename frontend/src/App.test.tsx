@@ -11,6 +11,8 @@ describe("App", () => {
     expect(html).toContain("500 元自动退款边界");
     expect(html).toContain("Tool Runtime");
     expect(html).toContain("Tool Results");
+    expect(html).toContain("Fallback mode");
+    expect(html).toContain("trace_local");
     expect(html).toContain("HITL Approval");
     expect(html).toContain("Audit Trail");
     expect(html).toContain("Guardrails");

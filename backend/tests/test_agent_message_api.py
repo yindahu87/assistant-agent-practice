@@ -102,3 +102,25 @@ async def test_agent_message_uses_mock_order_tools_when_order_id_is_present() ->
     assert body["tool_results"]["get_payment_status"]["status"] == "paid"
     assert body["tool_results"]["get_logistics"]["status"] == "in_transit_exception"
     assert body["tool_results"]["get_refund_policy"]["auto_refund_limit"] == 500
+
+def test_agent_message_returns_trace_tool_calls_and_audit_events() -> None:
+    from customer_agent.orchestrator.mock_agent import simulate_agent_message
+    from customer_agent.orchestrator.schemas import AgentMessageRequest
+
+    response = simulate_agent_message(
+        AgentMessageRequest(
+            conversation_id="conv_1",
+            message="我这个订单有问题，想退款。订单号是 ORD-20260623-0917。",
+        )
+    )
+
+    assert response.trace_id.startswith("trace_")
+    assert [call.tool_name for call in response.tool_calls] == [
+        "get_order",
+        "get_payment_status",
+        "get_logistics",
+        "get_refund_policy",
+    ]
+    assert all(call.status == "success" for call in response.tool_calls)
+    assert response.audit_events[-1].action == "approval.created"
+    assert response.audit_events[-1].resource_id == "ORD-20260623-0917"

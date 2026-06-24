@@ -6,8 +6,10 @@ from customer_agent.orchestrator.schemas import (
     AgentMessageRequest,
     AgentMessageResponse,
     AuditEventSummary,
+    ToolCallSummary,
     TraceStep,
 )
+from customer_agent.domain.ids import new_id
 from customer_agent.tool_runtime.runtime import ToolRuntime
 from customer_agent.tool_runtime.schemas import ToolCallRequest
 from customer_agent.tools.read_tools import build_read_tool_registry
@@ -45,11 +47,12 @@ def _classify_intent(message: str) -> str:
     return "order_query"
 
 
-def _run_read_tools(order_id: str | None, intent: str) -> dict[str, Any]:
+def _run_read_tools(order_id: str | None, intent: str, trace_id: str) -> tuple[dict[str, Any], list[ToolCallSummary]]:
     if order_id is None:
-        return {}
+        return {}, []
     runtime = ToolRuntime(build_read_tool_registry())
     results: dict[str, Any] = {}
+    tool_calls: list[ToolCallSummary] = []
     for tool_name, args in [
         ("get_order", {"order_id": order_id}),
         ("get_payment_status", {"order_id": order_id}),
@@ -58,15 +61,24 @@ def _run_read_tools(order_id: str | None, intent: str) -> dict[str, Any]:
     ]:
         result = runtime.run(
             ToolCallRequest(
-                trace_id="trace_mock",
+                trace_id=trace_id,
                 intent=Intent(intent),
                 tool_name=tool_name,
                 args=args,
                 allowed_tools=_ALLOWED_READ_TOOLS,
             )
         )
-        results[tool_name] = result.result if result.status == "success" else {"status": result.status, "reason": result.block_reason}
-    return results
+        result_preview = result.result if result.status == "success" and isinstance(result.result, dict) else {}
+        results[tool_name] = result_preview if result.status == "success" else {"status": result.status, "reason": result.block_reason}
+        tool_calls.append(
+            ToolCallSummary(
+                tool_name=tool_name,
+                status=result.status,
+                args_masked=args,
+                result_preview=result_preview,
+            )
+        )
+    return results, tool_calls
 
 
 def _amount_from_tools(tool_results: dict[str, Any]) -> float | None:
@@ -79,9 +91,10 @@ def _amount_from_tools(tool_results: dict[str, Any]) -> float | None:
 
 def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse:
     message = request.message.strip()
+    trace_id = new_id("trace")
     order_id = _extract_order_id(message)
     intent = _classify_intent(message)
-    tool_results = _run_read_tools(order_id, intent)
+    tool_results, tool_calls = _run_read_tools(order_id, intent, trace_id)
     amount = _amount_from_tools(tool_results) if order_id else _extract_amount(message)
     policy = tool_results.get("get_refund_policy", {})
     auto_refund_limit = policy.get("auto_refund_limit", 500) if isinstance(policy, dict) else 500
@@ -126,17 +139,35 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
         TraceStep(name="Output Guardrail", status="passed", detail="检查 PII 泄漏、越权承诺和政策冲突"),
     ]
 
+    audit_events = [
+        AuditEventSummary(action="input_guard.passed", actor="system", detail="pii_masked=true"),
+        *[
+            AuditEventSummary(
+                action="tool.executed",
+                actor="tool",
+                detail=call.status,
+                resource_type="order",
+                resource_id=order_id,
+            )
+            for call in tool_calls
+        ],
+        AuditEventSummary(action=audit_action, actor="agent", detail=f"intent={intent}; risk={risk}", resource_type="order", resource_id=order_id),
+    ]
+
     return AgentMessageResponse(
         conversation_id=request.conversation_id,
+        trace_id=trace_id,
         reply=reply,
         intent=intent,
         risk=risk,
         amount=amount,
         order_id=order_id,
         tool_results=tool_results,
+        tool_calls=tool_calls,
         requires_approval=requires_approval,
         approval_status=approval_status,
         tool_status=tool_status,
-        audit_event=AuditEventSummary(action=audit_action, actor="agent", detail=f"intent={intent}; risk={risk}"),
+        audit_event=AuditEventSummary(action=audit_action, actor="agent", detail=f"intent={intent}; risk={risk}", resource_type="order", resource_id=order_id),
+        audit_events=audit_events,
         trace_steps=trace_steps,
     )

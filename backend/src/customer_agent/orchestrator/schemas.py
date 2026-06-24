@@ -15,22 +15,34 @@ class TraceStep(BaseModel):
     detail: str
 
 
+class ToolCallSummary(BaseModel):
+    tool_name: str
+    status: str
+    args_masked: dict[str, Any]
+    result_preview: dict[str, Any]
+
+
 class AuditEventSummary(BaseModel):
     action: str
     actor: Literal["agent", "system", "tool"]
     detail: str
+    resource_type: str | None = None
+    resource_id: str | None = None
 
 
 class AgentMessageResponse(BaseModel):
     conversation_id: str
+    trace_id: str
     reply: str
     intent: str
     risk: Literal["low", "medium", "high"]
     amount: float | None
     order_id: str | None = None
     tool_results: dict[str, Any] = Field(default_factory=dict)
+    tool_calls: list[ToolCallSummary] = Field(default_factory=list)
     requires_approval: bool
     approval_status: str
     tool_status: Literal["ready_to_execute", "blocked", "read_only"]
     audit_event: AuditEventSummary
+    audit_events: list[AuditEventSummary] = Field(default_factory=list)
     trace_steps: list[TraceStep]

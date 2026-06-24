@@ -39,9 +39,12 @@ export type AgentTurn = {
   toolStatus: ToolStatus;
   reply: string;
   auditAction: string;
+  traceId: string;
+  source: "backend" | "fallback";
   traceSteps: Array<[string, string, string]>;
   orderId: string | null;
   toolResults: Record<string, Record<string, unknown>>;
+  toolCalls: AgentMessageResponse["tool_calls"];
 };
 
 const cases: CaseType[] = [
@@ -126,9 +129,12 @@ function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
     toolStatus: response.tool_status,
     reply: response.reply,
     auditAction: response.audit_event.action,
+    traceId: response.trace_id,
+    source: "backend",
     traceSteps: response.trace_steps.map((step: AgentMessageResponse["trace_steps"][number]) => [step.name, step.status, step.detail]),
     orderId: response.order_id,
-    toolResults: response.tool_results
+    toolResults: response.tool_results,
+    toolCalls: response.tool_calls
   };
 }
 
@@ -178,8 +184,11 @@ export function simulateAgentTurn(input: string): AgentTurn {
     toolStatus,
     reply,
     auditAction: requiresApproval ? "approval.created" : "tool.ready",
+    traceId: "trace_local",
+    source: "fallback",
     orderId: null,
     toolResults: {},
+    toolCalls: [],
     traceSteps: [
       ["Input Guardrail", "通过", "已脱敏手机号、地址；检查提示词注入和威胁/法律风险"],
       ["Intent Classify", intent, `根据用户输入识别为 ${intent}`],
@@ -253,7 +262,7 @@ export function App() {
           <p className="topbar-copy">Mock 数据驱动，面向生产流程：可审计、可接管、可评估，并支持输入问题触发 Agent 处理。</p>
         </div>
         <div className="topbar-actions" aria-label="runtime status">
-          <span className="status-pill good">Backend healthy</span>
+          <span className={`status-pill ${lastTurn.source === "backend" ? "good" : "warn"}`}>{lastTurn.source === "backend" ? "Backend connected" : "Fallback mode"}</span>
           <span className="status-pill warn">500 元自动退款边界</span>
           <button className="icon-button" type="button" aria-label="refresh dashboard">↻</button>
         </div>
@@ -298,7 +307,7 @@ export function App() {
             </section>
 
             <section className="runtime" aria-label="runtime trace">
-              <div className="section-heading"><span>Tracing</span><strong>trace_live</strong></div>
+              <div className="section-heading"><span>Tracing</span><strong>{lastTurn.traceId}</strong></div>
               {lastTurn.traceSteps.map(([name, status, detail]) => (
                 <div className="runtime-step" key={name}><div><strong>{name}</strong><p>{detail}</p></div><span>{status}</span></div>
               ))}
@@ -315,7 +324,7 @@ export function App() {
           </section>
           <section className="evidence-section split"><div><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p></div><div><div className="section-heading compact">HITL Approval</div><p>approval_status: {approvalState}。高金额、投诉、法律、账户异常必须停止自动执行。</p></div></section>
           <section className="evidence-section"><div className="section-heading"><span>Tool Runtime</span><strong>{selectedCase.route}</strong></div><div className="tool-gates">{["registered?", "allowed?", "valid args?", "approval?", "idempotency?", "audit"].map((gate) => <span key={gate}>{gate}</span>)}</div></section>
-          <section className="evidence-section"><div className="section-heading"><span>Tool Results</span><strong>{lastTurn.orderId ?? "no order"}</strong></div><div className="tool-result-list">{Object.entries(lastTurn.toolResults).map(([name, result]) => <div className="tool-result-row" key={name}><strong>{name}</strong><code>{JSON.stringify(result)}</code></div>)}</div></section>
+          <section className="evidence-section"><div className="section-heading"><span>Tool Results</span><strong>{lastTurn.orderId ?? "no order"}</strong></div><div className="tool-result-list">{lastTurn.toolCalls.length > 0 ? lastTurn.toolCalls.map((call) => <div className="tool-result-row" key={call.tool_name}><strong>{call.tool_name} · {call.status}</strong><span>args: {JSON.stringify(call.args_masked)}</span><code>{JSON.stringify(call.result_preview)}</code></div>) : Object.entries(lastTurn.toolResults).map(([name, result]) => <div className="tool-result-row" key={name}><strong>{name}</strong><code>{JSON.stringify(result)}</code></div>)}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Audit Trail</span><strong>append-only</strong></div><div className="audit-list">{auditEvents.map(([id, action, actor, detail]) => <div className="audit-row" key={id}><span>{id}</span><strong>{action}</strong><small>{actor} · {detail}</small></div>)}</div></section>
           <section className="evidence-section"><div className="section-heading"><span>Dashboard Metrics</span><strong>alert ready</strong></div><div className="metric-grid">{metrics.map(([name, value]) => <div className="metric" key={name}><span>{name}</span><strong>{value}</strong></div>)}</div></section>
         </aside>

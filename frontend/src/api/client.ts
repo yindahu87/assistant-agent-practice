@@ -12,12 +12,19 @@ export type AgentMessageRequest = {
 
 export type AgentMessageResponse = {
   conversation_id: string;
+  trace_id: string;
   reply: string;
   intent: string;
   risk: "low" | "medium" | "high";
   amount: number | null;
   order_id: string | null;
   tool_results: Record<string, Record<string, unknown>>;
+  tool_calls: Array<{
+    tool_name: string;
+    status: string;
+    args_masked: Record<string, unknown>;
+    result_preview: Record<string, unknown>;
+  }>;
   requires_approval: boolean;
   approval_status: string;
   tool_status: "ready_to_execute" | "blocked" | "read_only";
@@ -25,7 +32,16 @@ export type AgentMessageResponse = {
     action: string;
     actor: "agent" | "system" | "tool";
     detail: string;
+    resource_type?: string | null;
+    resource_id?: string | null;
   };
+  audit_events: Array<{
+    action: string;
+    actor: "agent" | "system" | "tool";
+    detail: string;
+    resource_type?: string | null;
+    resource_id?: string | null;
+  }>;
   trace_steps: Array<{
     name: string;
     status: string;
