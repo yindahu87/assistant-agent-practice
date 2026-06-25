@@ -79,13 +79,14 @@ describe("decideApproval", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ approval_id: "approval_1", approval_status: "approval_approved" })
+        json: async () => ({ approval_id: "approval_1", approval_status: "approval_approved", decided_at: "2026-06-25T12:00:00Z" })
       })
     );
 
-    await expect(
-      decideApproval("approval_1", "approve", { approver_id: "supervisor_1", comment: "ok" })
-    ).resolves.toMatchObject({ approval_status: "approval_approved" });
+    const result = await decideApproval("approval_1", "approve", { approver_id: "supervisor_1", comment: "ok" });
+
+    expect(result.approval_status).toBe("approval_approved");
+    expect(result.decided_at).toBe("2026-06-25T12:00:00Z");
     expect(fetch).toHaveBeenCalledWith(
       "/api/approvals/approval_1/approve",
       expect.objectContaining({ method: "POST" })

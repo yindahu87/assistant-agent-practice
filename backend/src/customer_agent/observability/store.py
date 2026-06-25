@@ -45,11 +45,17 @@ class ObservabilityStore:
 
     def record_approval_decision(self, approval: ApprovalRequest) -> None:
         action = "approval.approved" if approval.approval_status == "approval_approved" else "approval.rejected"
+        decided_at = approval.decided_at.isoformat() if approval.decided_at else ""
+        detail = (
+            f"approver={approval.approver_id or ''}; "
+            f"decided_at={decided_at}; "
+            f"comment={approval.decision_comment or ''}"
+        )
         self._audit_events[approval.conversation_id].append(
             ObservabilityAuditEvent(
                 action=action,
                 actor="approver",
-                detail=approval.decision_comment or "",
+                detail=detail,
                 trace_id=approval.trace_id,
                 resource_type=approval.resource_type,
                 resource_id=approval.resource_id,

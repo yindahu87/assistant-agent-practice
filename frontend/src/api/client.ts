@@ -43,6 +43,7 @@ export type ApprovalResponse = {
   approval_status: string;
   approver_id?: string | null;
   decision_comment?: string | null;
+  decided_at?: string | null;
 };
 export type ControlledExecutionResponse = {
   approval_id: string;

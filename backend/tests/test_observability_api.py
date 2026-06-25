@@ -60,8 +60,12 @@ async def test_observability_snapshot_records_approval_and_execution_events() ->
     assert snapshot_response.status_code == 200
     snapshot = snapshot_response.json()
     actions = [event["action"] for event in snapshot["audit_events"]]
+    approval_event = next(event for event in snapshot["audit_events"] if event["action"] == "approval.approved")
     assert "approval.approved" in actions
     assert "refund.executed" in actions
+    assert "approver=supervisor_1" in approval_event["detail"]
+    assert "comment=" in approval_event["detail"]
+    assert "decided_at=" in approval_event["detail"]
     assert snapshot["metrics"]["approval_approved_count"] == 1
     assert snapshot["metrics"]["tool_execute_success_count"] == 1
     assert snapshot["metrics"]["tool_blocked_count"] == 1

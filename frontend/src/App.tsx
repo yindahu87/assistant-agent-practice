@@ -337,9 +337,9 @@ export function App() {
     setObservabilitySnapshot(null);
     setApprovalDecisionRecord({
       status: response.approval_status,
-      approverId: normalizedApproverId,
-      comment: normalizedComment,
-      decidedAt
+      approverId: response.approver_id ?? normalizedApproverId,
+      comment: response.decision_comment ?? normalizedComment,
+      decidedAt: response.decided_at ?? decidedAt
     });
     setLastTurn((current) => ({
       ...current,
