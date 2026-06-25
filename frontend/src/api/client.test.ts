@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { decideApproval, executeApprovedAction, getConversationObservability, getHealth, postAgentMessage } from "./client";
+import { decideApproval, executeApprovedAction, getCaseSnapshot, getCases, getConversationObservability, getHealth, postAgentMessage } from "./client";
 
 describe("getHealth", () => {
   afterEach(() => {
@@ -35,6 +35,56 @@ describe("getHealth", () => {
   });
 });
 
+
+describe("getCases", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("loads case queue summaries from the backend", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          cases: [{ case_id: "CASE-2406-002", customer: "赵*婷", risk: "high", order_id: "ORD-20260623-0917" }]
+        })
+      })
+    );
+
+    await expect(getCases()).resolves.toMatchObject({
+      cases: [{ case_id: "CASE-2406-002", risk: "high" }]
+    });
+    expect(fetch).toHaveBeenCalledWith("/api/cases");
+  });
+});
+
+describe("getCaseSnapshot", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("loads a backend-driven case snapshot", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          case: { case_id: "CASE-2406-002", order_id: "ORD-20260623-0917", customer: "赵*婷", risk: "high" },
+          messages: [{ id: "m1", role: "客户", text: "我要退款" }],
+          last_turn: { trace_id: "trace_1", order_id: "ORD-20260623-0917", approval_status: "approval_pending" },
+          observability: { conversation_id: "CASE-2406-002", trace_id: "trace_1", trace_steps: [], audit_events: [], metrics: {} }
+        })
+      })
+    );
+
+    await expect(getCaseSnapshot("CASE-2406-002")).resolves.toMatchObject({
+      case: { case_id: "CASE-2406-002" },
+      last_turn: { approval_status: "approval_pending" }
+    });
+    expect(fetch).toHaveBeenCalledWith("/api/cases/CASE-2406-002");
+  });
+});
 describe("postAgentMessage", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

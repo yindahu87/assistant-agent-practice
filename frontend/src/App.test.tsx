@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, buildCaseSnapshot, simulateAgentTurn } from "./App";
+import { App, buildCaseSnapshot, mapBackendCaseSummary, simulateAgentTurn } from "./App";
 
 describe("App", () => {
   it("renders an interactive ecommerce support agent console", () => {
@@ -36,6 +36,29 @@ describe("App", () => {
     expect(html).not.toContain("readOnly");
   });
 
+  it("maps backend case summaries into the frontend queue model", () => {
+    const item = mapBackendCaseSummary({
+      case_id: "CASE-2406-002",
+      customer: "赵*婷",
+      member_level: "普通会员",
+      intent: "refund_request",
+      status: "等待主管审批",
+      risk: "high",
+      amount: 1269,
+      order_id: "ORD-20260623-0917",
+      paid_at: "2026-06-21 09:42",
+      logistics: "运输中，异常滞留 36 小时",
+      summary: "退款金额超过 500 元自动退款边界，需要生成审批单并停止自动执行。",
+      route: "高金额退款 HITL",
+      decision: "收集事实并提交人工审批",
+      tags: ["高金额", "HITL"]
+    });
+
+    expect(item.id).toBe("CASE-2406-002");
+    expect(item.orderId).toBe("ORD-20260623-0917");
+    expect(item.risk).toBe("高");
+    expect(item.memberLevel).toBe("普通会员");
+  });
   it("simulates an agent turn for high-value refunds with HITL approval", () => {
     const turn = simulateAgentTurn("我要退 1269 元，物流一直不动");
 

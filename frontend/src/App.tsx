@@ -1,6 +1,6 @@
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 
-import { AgentMessageResponse, ConversationObservabilityResponse, ControlledExecutionResponse, decideApproval, executeApprovedAction, getConversationObservability, postAgentMessage } from "./api/client";
+import { AgentMessageResponse, CaseSnapshotResponse, CaseSummaryResponse, ConversationObservabilityResponse, ControlledExecutionResponse, decideApproval, executeApprovedAction, getCaseSnapshot, getCases, getConversationObservability, postAgentMessage } from "./api/client";
 import { CaseType, Intent, RiskLevel, cases, getMockOrderEvidence } from "./mockData";
 
 import "./App.css";
@@ -58,6 +58,33 @@ function mapRisk(risk: AgentMessageResponse["risk"]): RiskLevel {
   if (risk === "high") return "高";
   if (risk === "medium") return "中";
   return "低";
+}
+
+export function mapBackendCaseSummary(item: CaseSummaryResponse): CaseType {
+  return {
+    id: item.case_id,
+    customer: item.customer,
+    memberLevel: item.member_level,
+    intent: item.intent as Intent,
+    status: item.status,
+    risk: mapRisk(item.risk),
+    amount: item.amount,
+    orderId: item.order_id,
+    paidAt: item.paid_at,
+    logistics: item.logistics,
+    summary: item.summary,
+    route: item.route,
+    decision: item.decision,
+    tags: item.tags
+  };
+}
+
+function mapBackendMessages(snapshot: CaseSnapshotResponse): Message[] {
+  return snapshot.messages.map((message) => ({
+    id: message.id,
+    role: message.role as Message["role"],
+    text: message.text
+  }));
 }
 
 function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
@@ -196,6 +223,7 @@ export function buildCaseSnapshot(caseId: string) {
 
 export function App() {
   const initialSnapshot = buildCaseSnapshot(cases[0].id);
+  const [caseQueue, setCaseQueue] = useState<CaseType[]>(cases);
   const [selectedCaseId, setSelectedCaseId] = useState(initialSnapshot.selectedCase.id);
   const [messages, setMessages] = useState<Message[]>(initialSnapshot.messages);
   const [question, setQuestion] = useState("");
@@ -208,8 +236,8 @@ export function App() {
   const [approvalDecisionRecord, setApprovalDecisionRecord] = useState<ApprovalDecisionRecord | null>(null);
 
   const selectedCase = useMemo(
-    () => cases.find((item) => item.id === selectedCaseId) ?? cases[0],
-    [selectedCaseId]
+    () => caseQueue.find((item) => item.id === selectedCaseId) ?? caseQueue[0] ?? cases[0],
+    [caseQueue, selectedCaseId]
   );
 
   const canAutoRefund = lastTurn.toolStatus === "ready_to_execute" && lastTurn.risk !== "高";
@@ -236,7 +264,46 @@ export function App() {
         : "当前不需要人工审批；如命中高风险信号才生成审批单。";
 
 
-  function handleSelectCase(caseId: string) {
+  function applyBackendCaseSnapshot(snapshot: CaseSnapshotResponse) {
+    const mappedCase = mapBackendCaseSummary(snapshot.case);
+    setCaseQueue((current) => current.some((item) => item.id === mappedCase.id)
+      ? current.map((item) => item.id === mappedCase.id ? mappedCase : item)
+      : [mappedCase, ...current]);
+    setSelectedCaseId(mappedCase.id);
+    setMessages(mapBackendMessages(snapshot));
+    setLastTurn(fromBackendTurn(snapshot.last_turn));
+    setObservabilitySnapshot(snapshot.observability);
+    setQuestion("");
+    setExecutionResult(null);
+    setAuditEvents(baseAuditEvents);
+    setApproverId("supervisor_1");
+    setApprovalComment("\u8bc1\u636e\u5b8c\u6574\uff0c\u540c\u610f\u7ee7\u7eed\u5904\u7406");
+    setApprovalDecisionRecord(null);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadBackendCases() {
+      try {
+        const queue = await getCases();
+        if (cancelled) return;
+        const mappedQueue = queue.cases.map(mapBackendCaseSummary);
+        setCaseQueue(mappedQueue);
+        const firstCase = mappedQueue[0];
+        if (!firstCase) return;
+        const snapshot = await getCaseSnapshot(firstCase.id);
+        if (!cancelled) applyBackendCaseSnapshot(snapshot);
+      } catch {
+        // Keep local fallback data when the backend is not running.
+      }
+    }
+    void loadBackendCases();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleSelectCase(caseId: string) {
     const snapshot = buildCaseSnapshot(caseId);
     setSelectedCaseId(snapshot.selectedCase.id);
     setMessages(snapshot.messages);
@@ -246,8 +313,14 @@ export function App() {
     setObservabilitySnapshot(null);
     setAuditEvents(baseAuditEvents);
     setApproverId("supervisor_1");
-    setApprovalComment("证据完整，同意继续处理");
+    setApprovalComment("\u8bc1\u636e\u5b8c\u6574\uff0c\u540c\u610f\u7ee7\u7eed\u5904\u7406");
     setApprovalDecisionRecord(null);
+    try {
+      const backendSnapshot = await getCaseSnapshot(caseId);
+      applyBackendCaseSnapshot(backendSnapshot);
+    } catch {
+      // Local fallback is already applied above.
+    }
   }
   async function refreshConversationObservability(conversationId: string) {
     try {
@@ -413,9 +486,9 @@ export function App() {
 
       <main className="console-grid">
         <aside className="queue-panel" aria-label="case queue">
-          <div className="section-heading"><span>会话队列</span><strong>3</strong></div>
+          <div className="section-heading"><span>会话队列</span><strong>{caseQueue.length}</strong></div>
           <div className="queue-list">
-            {cases.map((item) => (
+            {caseQueue.map((item) => (
               <button className={`queue-item ${item.id === selectedCase.id ? "active" : ""}`} key={item.id} type="button" onClick={() => handleSelectCase(item.id)}>
                 <span className="queue-row"><strong>{item.customer}</strong><span className={`risk risk-${item.risk}`}>{item.risk}风险</span></span>
                 <span className="queue-summary">{item.summary}</span>

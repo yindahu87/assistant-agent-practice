@@ -1,3 +1,36 @@
+export type CaseSummaryResponse = {
+  case_id: string;
+  customer: string;
+  member_level: string;
+  intent: string;
+  status: string;
+  risk: "low" | "medium" | "high";
+  amount: number;
+  order_id: string;
+  paid_at: string;
+  logistics: string;
+  summary: string;
+  route: string;
+  decision: string;
+  tags: string[];
+};
+
+export type CaseQueueResponse = {
+  cases: CaseSummaryResponse[];
+};
+
+export type CaseMessageResponse = {
+  id: string;
+  role: "客户" | "Agent" | "系统";
+  text: string;
+};
+
+export type CaseSnapshotResponse = {
+  case: CaseSummaryResponse;
+  messages: CaseMessageResponse[];
+  last_turn: AgentMessageResponse;
+  observability: ConversationObservabilityResponse;
+};
 export type HealthResponse = {
   service: string;
   status: string;
@@ -102,6 +135,21 @@ export type AgentMessageResponse = {
   }>;
 };
 
+export async function getCases(): Promise<CaseQueueResponse> {
+  const response = await fetch("/api/cases");
+  if (!response.ok) {
+    throw new Error(`Cases request failed with status ${response.status}`);
+  }
+  return response.json() as Promise<CaseQueueResponse>;
+}
+
+export async function getCaseSnapshot(caseId: string): Promise<CaseSnapshotResponse> {
+  const response = await fetch(`/api/cases/${caseId}`);
+  if (!response.ok) {
+    throw new Error(`Case snapshot request failed with status ${response.status}`);
+  }
+  return response.json() as Promise<CaseSnapshotResponse>;
+}
 export async function getHealth(): Promise<HealthResponse> {
   const response = await fetch("/api/health");
   if (!response.ok) {

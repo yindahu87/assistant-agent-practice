@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from customer_agent.api.agent import router as agent_router
 from customer_agent.api.approvals import router as approvals_router
+from customer_agent.api.cases import router as cases_router
 from customer_agent.api.health import router as health_router
 from customer_agent.api.observability import router as observability_router
 from customer_agent.core.config import get_settings
@@ -11,6 +12,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title=get_settings().service_name)
     app.include_router(health_router)
     app.include_router(observability_router)
+    app.include_router(cases_router)
     app.include_router(agent_router)
     app.include_router(approvals_router)
     return app
