@@ -1,0 +1,79 @@
+# 工程计划
+
+## 阶段 1：架构基础与需求固化
+
+任务：
+
+- 明确产品边界、风险边界、数据边界和不可逆操作边界。
+- 建立后端 FastAPI、前端 React/Vite、mock 数据和基础测试。
+- 定义 Tool Runtime、Approval、Memory、Observability 的模块边界。
+- 补齐工程文档：产品说明、计划、状态、决策。
+
+验收条件：
+
+- `docs/product-spec.md`、`docs/plan.md`、`docs/project-status.md`、`docs/decisions.md` 存在且内容与当前实现一致。
+- 后端和前端测试能运行。
+- 前后端能本地启动。
+
+## 阶段 2：售后退款闭环 MVP
+
+任务：
+
+- 用户输入问题后，后端识别 intent、金额、订单号和风险。
+- 指定订单号时查询 mock 订单、支付、物流和政策。
+- 低金额退款进入自动处理候选。
+- 高金额退款创建 HITL Approval。
+- 审批工作台支持审批人、意见、时间、结果记录。
+- 审批通过后执行受控退款，审批拒绝后阻断执行。
+
+验收条件：
+
+- 低金额订单能显示 ready_to_execute。
+- 高金额订单能显示 approval_pending。
+- 批准后才能继续执行退款。
+- 拒绝后执行接口返回阻断。
+- Audit Trail 能看到审批与执行事件。
+
+## 阶段 3：后端统一数据源与会话队列
+
+任务：
+
+- 增加 `/api/cases` 或 `/api/conversations`。
+- 前端会话队列从后端 mock 数据加载。
+- 切换会话时，聊天记录、订单证据、Tracing、Audit、Metrics 同步切换。
+- 移除关键业务 UI 对前端硬编码 mock 的依赖。
+
+验收条件：
+
+- 刷新页面后会话队列来自后端接口。
+- 切换队列项会加载对应后端状态。
+- 前端只保留展示逻辑，不承担业务判断。
+
+## 阶段 4：Guardrails、Memory、RAG 深化
+
+任务：
+
+- Input Guardrail：注入攻击、PII、威胁、法律风险拦截或脱敏。
+- Output Guardrail：检查 PII 泄漏、越权承诺和政策冲突。
+- Memory：区分 user_input、tool_result、agent_inference、human_approval、policy_source 的可信度。
+- RAG：接入 mock 政策库检索，返回 policy_id、version、citation。
+
+验收条件：
+
+- 高风险输入不进入普通自动处理路径。
+- 不可信来源不会写入长期事实。
+- 回复中涉及政策时可追溯到政策版本。
+
+## 阶段 5：Eval、Dashboard 与生产化预留
+
+任务：
+
+- 实现 Harness Eval case。
+- 增加 dashboard 指标：request_count、intent_distribution、tool_success_rate、tool_blocked_rate、approval_pending_rate、handoff_rate、guardrail_blocked_rate、rag_hit_rate、latency、token_usage 等。
+- 预留 PostgreSQL、pgvector、Redis、队列、文档解析、真实 LLM 接入位置。
+
+验收条件：
+
+- CI 可运行 Harness Eval。
+- Dashboard 能展示核心指标。
+- 关键指标异常能定位到工具、审批或模型输出问题。
