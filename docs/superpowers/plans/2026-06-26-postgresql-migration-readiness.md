@@ -29,7 +29,7 @@
 - Create: `backend/alembic.ini`
 - Create: `backend/migrations/env.py`
 
-- [ ] **Step 1: Write the failing migration smoke test**
+- [x] **Step 1: Write the failing migration smoke test**
 
 Create `backend/tests/test_migrations.py`:
 
@@ -44,7 +44,7 @@ def test_alembic_configuration_exists() -> None:
     assert (backend_root / "migrations" / "env.py").exists()
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run:
 
@@ -57,7 +57,7 @@ Pop-Location
 
 Expected: fail because `alembic.ini` and `migrations/env.py` do not exist.
 
-- [ ] **Step 3: Add Alembic dependency**
+- [x] **Step 3: Add Alembic dependency**
 
 In `backend/pyproject.toml`, update dependencies:
 
@@ -73,7 +73,7 @@ dependencies = [
 ]
 ```
 
-- [ ] **Step 4: Add Alembic config**
+- [x] **Step 4: Add Alembic config**
 
 Create `backend/alembic.ini`:
 
@@ -174,7 +174,7 @@ else:
     run_migrations_online()
 ```
 
-- [ ] **Step 5: Run test to verify it passes**
+- [x] **Step 5: Run test to verify it passes**
 
 Run:
 
@@ -187,7 +187,7 @@ Pop-Location
 
 Expected: pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add backend/pyproject.toml backend/alembic.ini backend/migrations/env.py backend/tests/test_migrations.py

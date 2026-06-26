@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-阶段 7：PostgreSQL 迁移准备与 Schema 版本化已进入规划阶段；已新增阶段 7 实施计划，尚未开始代码实现。
+阶段 7：PostgreSQL 迁移准备与 Schema 版本化已开始执行；Task 1 Alembic Dependency and Configuration 已完成。
 
 阶段 6：生产化规划已开始，第一块聚焦持久化与运行时可靠性；SQLite-backed 持久化与运行时可靠性切片已完成，Task 6 Documentation and Stage Status 已完成。
 
@@ -48,7 +48,7 @@
 
 ## 下一步
 
-阶段 6 SQLite-backed 持久化与运行时可靠性切片已完成并已提交。下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 1：Alembic Dependency and Configuration。
+阶段 7 Task 1 Alembic Dependency and Configuration 已完成。下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 2：Initial Runtime Persistence Migration。
 
 ## 阶段结束提醒
 
@@ -887,5 +887,59 @@ TDD 记录：
 - 下一步一致：唯一下一步是执行阶段 7 Task 1：Alembic Dependency and Configuration。
 
 下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 1：Alembic Dependency and Configuration。
+
+阶段结束提醒：本轮工程阶段已结束，建议新开会话执行新的工程阶段。
+
+## 阶段 7 Task 1：Alembic Dependency and Configuration（2026-06-26）
+
+阶段 7 的第一个实现任务已完成：后端已具备 Alembic migration 配置入口，并把迁移环境连接到现有 `customer_agent.persistence.models.Base.metadata`。本轮不创建具体 schema migration，也不接入真实 PostgreSQL。
+
+已完成：
+
+- 新增 `backend/tests/test_migrations.py`，验证迁移配置入口文件存在。
+- 修改 `backend/pyproject.toml`，新增 `alembic>=1.14,<2.0` 依赖声明。
+- 新增 `backend/alembic.ini`，定义 Alembic script location、Python path 和日志配置。
+- 新增 `backend/migrations/env.py`，从 `CUSTOMER_AGENT_DATABASE_URL` 读取数据库 URL，并把 Alembic `target_metadata` 绑定到当前持久化模型 `Base.metadata`。
+- 更新 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`，将 Task 1 步骤标记为完成。
+
+关键设计决策与原因：
+
+- Alembic 环境复用 `get_settings().database_url`：后续本地 SQLite、CI SQLite 和未来 PostgreSQL 都通过同一个配置入口切换，避免迁移命令和应用运行时使用不同数据库 URL。
+- `target_metadata` 直接使用 `persistence.models.Base.metadata`：这样后续生成或审查 migration 时能以当前 runtime persistence schema 为准，减少模型和 migration 漂移。
+- 本轮只做配置脚手架，不创建初始 migration：Task 1 的目标是先建立迁移命令边界；实际表结构固化留给 Task 2，便于单独测试 `alembic upgrade head`。
+
+本轮验证：
+
+- 红灯验证：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest tests/test_migrations.py`，因缺少 `backend/alembic.ini` 失败，符合 TDD 预期。
+- 目标测试：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest tests/test_migrations.py`，1 passed，1 个 pytest cache 写入 warning。
+- 本地依赖检查：`.venv\Scripts\python.exe -c "import alembic; print(alembic.__version__)"`，输出 `1.18.5`。
+- 后端完整测试：普通沙箱先因 Windows Temp 目录 `.lock` 创建权限失败；安装 Alembic 后提升权限重跑 `$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest` 通过，43 passed，1 个 pytest cache 写入 warning。
+- 测试生成的未跟踪运行数据 `backend/customer_agent.db` 已清理，避免把本地 SQLite 数据提交进仓库。
+
+如何验证这份改动的效果：
+
+1. 查看 `backend/alembic.ini`，确认 `script_location = migrations` 且 `prepend_sys_path = src`。
+2. 查看 `backend/migrations/env.py`，确认 `target_metadata = Base.metadata` 且数据库 URL 来自 `get_settings().database_url`。
+3. 运行 `backend/tests/test_migrations.py`，确认迁移配置入口存在。
+
+当前遗留问题、风险和未完成项：
+
+- 当前仅建立 Alembic 配置脚手架，尚未创建实际 migration；本地 `.venv` 已安装 Alembic 1.18.5，仓库层面通过 `backend/pyproject.toml` 声明依赖。
+- 初始 runtime persistence migration 尚未创建；`alembic upgrade head` 的 schema 验证是下一步 Task 2。
+- 真实 PostgreSQL、驱动、连接池、部署环境变量和迁移演练仍未接入。
+
+当前 git diff / 分支状态：
+
+- 当前分支：`codex/spec-ecommerce-agent`。
+- 本轮新增文件：`backend/alembic.ini`、`backend/migrations/env.py`、`backend/tests/test_migrations.py`。
+- 本轮修改文件：`backend/pyproject.toml`、`docs/project-status.md`、`docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`。
+
+状态自检：
+
+- 状态一致：阶段 7 Task 1 已完成，Alembic 配置入口已经存在。
+- 风险一致：初始 migration 和真实 PostgreSQL 均未实现，明确留给后续任务。
+- 下一步一致：唯一下一步是执行 Task 2：Initial Runtime Persistence Migration。
+
+下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 2：Initial Runtime Persistence Migration。
 
 阶段结束提醒：本轮工程阶段已结束，建议新开会话执行新的工程阶段。
