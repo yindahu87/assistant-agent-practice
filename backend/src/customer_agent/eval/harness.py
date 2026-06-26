@@ -250,12 +250,9 @@ def _check_memory_behavior(responses: list[AgentMessageResponse]) -> bool:
 
 
 def _reset_case_state() -> None:
-    approval_service._requests.clear()
-    approval_execution_service._executed_idempotency_keys.clear()
-    observability_store._trace_ids.clear()
-    observability_store._trace_steps.clear()
-    observability_store._audit_events.clear()
-    observability_store._metrics.clear()
+    approval_service.clear()
+    approval_execution_service.clear()
+    observability_store.clear()
 
 
 def _check_equal(failures: list[str], name: str, observed: Any, expected: Any) -> None:

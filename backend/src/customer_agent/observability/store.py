@@ -1,16 +1,19 @@
 from collections import Counter, defaultdict
 
 from customer_agent.approval.schemas import ApprovalRequest, ControlledToolExecutionResponse
+from customer_agent.core.database import SessionLocal, initialize_database
 from customer_agent.orchestrator.schemas import AgentMessageResponse
 from customer_agent.observability.schemas import (
     ConversationObservabilitySnapshot,
     ObservabilityAuditEvent,
     ObservabilityTraceStep,
 )
+from customer_agent.persistence.repositories import ObservabilityRepository
 
 
 class ObservabilityStore:
-    def __init__(self) -> None:
+    def __init__(self, repository: ObservabilityRepository | None = None) -> None:
+        self._repository = repository or ObservabilityRepository(SessionLocal)
         self._trace_ids: dict[str, str] = {}
         self._trace_steps: dict[str, list[ObservabilityTraceStep]] = defaultdict(list)
         self._audit_events: dict[str, list[ObservabilityAuditEvent]] = defaultdict(list)
@@ -24,7 +27,8 @@ class ObservabilityStore:
             for step in response.trace_steps
         ]
         for event in response.audit_events:
-            self._audit_events[conversation_id].append(
+            self.record_audit_event(
+                conversation_id,
                 ObservabilityAuditEvent(
                     action=event.action,
                     actor=event.actor,
@@ -32,24 +36,27 @@ class ObservabilityStore:
                     trace_id=response.trace_id,
                     resource_type=event.resource_type,
                     resource_id=event.resource_id,
-                )
+                ),
             )
-        metrics = self._metrics[conversation_id]
-        metrics["request_count"] += 1
-        metrics[f"intent_{response.intent}_count"] += 1
+        self.increment_metric(conversation_id, "request_count")
+        self.increment_metric(conversation_id, f"intent_{response.intent}_count")
         if response.approval_status == "approval_pending":
-            metrics["approval_pending_count"] += 1
+            self.increment_metric(conversation_id, "approval_pending_count")
         if response.tool_status == "blocked":
-            metrics["tool_blocked_count"] += 1
+            self.increment_metric(conversation_id, "tool_blocked_count")
         if response.input_guardrail.status == "blocked":
-            metrics["guardrail_blocked_count"] += 1
+            self.increment_metric(conversation_id, "guardrail_blocked_count")
         if response.output_guardrail.status == "blocked":
-            metrics["output_guardrail_blocked_count"] += 1
+            self.increment_metric(conversation_id, "output_guardrail_blocked_count")
         else:
-            metrics["output_guardrail_passed_count"] += 1
+            self.increment_metric(conversation_id, "output_guardrail_passed_count")
         if any(step.name == "RAG Retrieval" and step.status in {"hit", "命中政策"} for step in response.trace_steps):
-            metrics["rag_hit_count"] += 1
-        metrics["tool_success_count"] += sum(1 for call in response.tool_calls if call.status == "success")
+            self.increment_metric(conversation_id, "rag_hit_count")
+        self.increment_metric(
+            conversation_id,
+            "tool_success_count",
+            sum(1 for call in response.tool_calls if call.status == "success"),
+        )
 
     def record_approval_decision(self, approval: ApprovalRequest) -> None:
         action = "approval.approved" if approval.approval_status == "approval_approved" else "approval.rejected"
@@ -59,7 +66,8 @@ class ObservabilityStore:
             f"decided_at={decided_at}; "
             f"comment={approval.decision_comment or ''}"
         )
-        self._audit_events[approval.conversation_id].append(
+        self.record_audit_event(
+            approval.conversation_id,
             ObservabilityAuditEvent(
                 action=action,
                 actor="approver",
@@ -70,10 +78,11 @@ class ObservabilityStore:
             )
         )
         metric_name = "approval_approved_count" if approval.approval_status == "approval_approved" else "approval_rejected_count"
-        self._metrics[approval.conversation_id][metric_name] += 1
+        self.increment_metric(approval.conversation_id, metric_name)
 
     def record_execution(self, conversation_id: str, execution: ControlledToolExecutionResponse) -> None:
-        self._audit_events[conversation_id].append(
+        self.record_audit_event(
+            conversation_id,
             ObservabilityAuditEvent(
                 action=execution.audit_event.action,
                 actor=execution.audit_event.actor,
@@ -83,19 +92,38 @@ class ObservabilityStore:
                 resource_id=execution.audit_event.resource_id,
             )
         )
-        metrics = self._metrics[conversation_id]
         if execution.status == "success":
-            metrics["tool_execute_success_count"] += 1
+            self.increment_metric(conversation_id, "tool_execute_success_count")
         else:
-            metrics["tool_blocked_count"] += 1
+            self.increment_metric(conversation_id, "tool_blocked_count")
+
+    def record_audit_event(self, conversation_id: str, event: ObservabilityAuditEvent) -> None:
+        self._audit_events[conversation_id].append(event)
+        self._repository.append_audit_event(conversation_id, event)
+
+    def increment_metric(self, conversation_id: str, metric_name: str, amount: int = 1) -> None:
+        self._metrics[conversation_id][metric_name] += amount
+        self._repository.increment_metric(conversation_id, metric_name, amount)
+
+    def clear(self) -> None:
+        self._trace_ids.clear()
+        self._trace_steps.clear()
+        self._audit_events.clear()
+        self._metrics.clear()
+        self._repository.clear()
 
     def snapshot(self, conversation_id: str) -> ConversationObservabilitySnapshot:
         metrics = dict(self._metrics.get(conversation_id, Counter()))
+        if not metrics:
+            metrics = self._repository.get_metrics(conversation_id)
+        audit_events = list(self._audit_events.get(conversation_id, []))
+        if not audit_events:
+            audit_events = self._repository.list_audit_events(conversation_id)
         return ConversationObservabilitySnapshot(
             conversation_id=conversation_id,
             trace_id=self._trace_ids.get(conversation_id),
             trace_steps=list(self._trace_steps.get(conversation_id, [])),
-            audit_events=list(self._audit_events.get(conversation_id, [])),
+            audit_events=audit_events,
             metrics=self._with_dashboard_metrics(metrics),
         )
 
@@ -125,4 +153,5 @@ class ObservabilityStore:
         return round(numerator / denominator, 4)
 
 
+initialize_database()
 observability_store = ObservabilityStore()

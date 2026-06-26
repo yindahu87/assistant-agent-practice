@@ -3,19 +3,27 @@ from customer_agent.approval.schemas import (
     ControlledToolAuditEvent,
     ControlledToolExecutionResponse,
 )
+from customer_agent.core.database import SessionLocal
 from customer_agent.domain.enums import Intent
+from customer_agent.persistence.repositories import ExecutionRepository
 from customer_agent.tool_runtime.runtime import ToolRuntime
 from customer_agent.tool_runtime.schemas import ToolCallRequest
 from customer_agent.tools.write_tools import build_write_tool_registry
 
 
 class ApprovalExecutionService:
-    def __init__(self) -> None:
-        self._executed_idempotency_keys: set[str] = set()
+    def __init__(self, repository: ExecutionRepository | None = None) -> None:
+        self._repository = repository or ExecutionRepository(SessionLocal)
 
     def execute(self, approval: ApprovalRequest) -> ControlledToolExecutionResponse:
         idempotency_key = f"{approval.tool_name}:{approval.approval_id}"
-        if idempotency_key in self._executed_idempotency_keys:
+        reserved = self._repository.reserve_idempotency_key(
+            idempotency_key=idempotency_key,
+            approval_id=approval.approval_id,
+            tool_name=approval.tool_name,
+            trace_id=approval.trace_id,
+        )
+        if not reserved:
             return self._blocked(approval, idempotency_key, "idempotency_key_reused")
 
         runtime = ToolRuntime(build_write_tool_registry())
@@ -31,7 +39,6 @@ class ApprovalExecutionService:
             )
         )
         if result.status == "success":
-            self._executed_idempotency_keys.add(idempotency_key)
             return ControlledToolExecutionResponse(
                 approval_id=approval.approval_id,
                 trace_id=approval.trace_id,
@@ -48,6 +55,9 @@ class ApprovalExecutionService:
                 ),
             )
         return self._blocked(approval, idempotency_key, result.block_reason or "tool_blocked")
+
+    def clear(self) -> None:
+        self._repository.clear()
 
     def _blocked(
         self,

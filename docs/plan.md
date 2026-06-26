@@ -77,3 +77,21 @@
 - CI 可运行 Harness Eval。
 - Dashboard 能展示核心指标。
 - 关键指标异常能定位到工具、审批或模型输出问题。
+
+## 阶段 6：持久化与运行时可靠性
+
+任务：
+
+- 新增 SQLAlchemy 数据库边界，先用 SQLite-backed 实现，后续可切换 PostgreSQL。
+- 将 HITL Approval 从进程内 dict 迁移到 repository-backed 持久化存储。
+- 将受控工具执行幂等键从进程内 set 迁移到持久化唯一约束。
+- 将关键 Audit Event 和 Metrics Event 持久化，保留可审计证据链。
+- 健康检查区分 API 存活和数据库可用性。
+
+验收条件：
+
+- 服务重启或 service 重新实例化后仍能读取审批单和审批决策。
+- 审批通过后的受控执行幂等键在 service 重新实例化后仍能阻断重复执行。
+- Audit Trail 和 Dashboard 核心计数至少对审批、执行和关键 Agent 响应具备持久化来源。
+- `/api/health` 返回数据库状态。
+- 后端完整 `pytest` 通过。
