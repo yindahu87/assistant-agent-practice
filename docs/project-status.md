@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-阶段 7：PostgreSQL 迁移准备与 Schema 版本化已开始执行；Task 3 Startup Boundary and Health Regression 已完成。
+阶段 7：PostgreSQL 迁移准备与 Schema 版本化已完成收尾；Alembic migration 边界、初始 runtime schema migration、SQLite 启动 bootstrap 边界和迁移决策文档均已落地。
 
 阶段 6：生产化规划已开始，第一块聚焦持久化与运行时可靠性；SQLite-backed 持久化与运行时可靠性切片已完成，Task 6 Documentation and Stage Status 已完成。
 
@@ -48,7 +48,7 @@
 
 ## 下一步
 
-阶段 7 Task 3 Startup Boundary and Health Regression 已完成。下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 4：Documentation and Status Closeout。
+阶段 7 Task 4 Documentation and Status Closeout 已完成。下一步唯一任务：准备下一阶段 PostgreSQL 驱动、连接池配置和部署环境变量策略；仍不接入真实支付、物流或 LLM。
 
 ## 阶段结束提醒
 
@@ -1042,3 +1042,51 @@ TDD 记录：
 - 下一步一致：唯一下一步是执行 Task 4：Documentation and Status Closeout。
 
 下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 4：Documentation and Status Closeout。
+
+## 阶段 7 Task 4：Documentation and Status Closeout（2026-06-26）
+
+阶段 7 的文档与状态收尾已完成：PostgreSQL 迁移准备的核心边界已经写入项目决策和状态文档。当前完成的是 schema 版本化准备，不是接入真实 PostgreSQL。
+
+已完成内容：
+
+- 修改 `docs/decisions.md`，新增第 11 条决策：Alembic migrations 是生产 schema 的事实来源。
+- 修改 `docs/project-status.md`，更新顶部当前阶段和下一步，并新增本 Task 4 收尾记录。
+- 更新 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`，将 Task 4 步骤标记为完成。
+
+关键设计决策与原因：
+
+- `Base.metadata.create_all` 只保留给本地 SQLite MVP bootstrap 和测试辅助：它方便本地启动和快速测试，但不提供生产 schema 审查、版本化或回滚能力。
+- PostgreSQL 或任何长期运行环境必须通过 Alembic migration 管理 schema：审批单、执行幂等键、审计事件和指标事件是可审计证据链，schema 变化必须能被代码审查、追踪和回滚。
+- 阶段 7 不接入真实 PostgreSQL：本阶段目标是先建立迁移边界和启动边界，避免在驱动、连接池、凭证、部署变量尚未设计清楚时引入外部运行风险。
+
+本轮验证：
+
+- 文档自检：`git diff -- docs/decisions.md docs/project-status.md`，用于核对决策、状态、风险和下一步是否一致。
+- 继承 Task 3 验证结果：`tests/test_health.py` 为 3 passed，`tests/test_migrations.py` 为 2 passed。
+- 完整后端 pytest 的已知限制仍存在：当前 Windows 沙箱下依赖 pytest `tmp_path` 的 7 个测试会因 `%TEMP%` 下 `.lock` 创建权限报 `PermissionError`；该限制不是业务断言失败。
+
+如何验证这份改动的效果：
+
+1. 查看 `docs/decisions.md` 末尾，确认存在第 11 条 Alembic 生产 schema 决策。
+2. 查看本文件顶部“当前阶段”和“下一步”，确认阶段 7 已收尾，下一步指向 PostgreSQL 驱动、连接池配置和部署环境变量策略。
+3. 运行 `git diff -- docs/decisions.md docs/project-status.md docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`，确认本轮只有文档状态与计划勾选变更。
+
+当前遗留问题、风险和未完成项：
+
+- 真实 PostgreSQL 尚未接入；驱动选择、连接池参数、部署环境变量、凭证管理和迁移演练仍未完成。
+- 应用启动路径尚未对非 SQLite 环境执行迁移版本检查或 fail-fast，这应在下一阶段设计。
+- 完整后端 pytest 在当前沙箱下仍受 Temp 权限限制；后续如果需要全量验证，应在具备正常 Temp 权限的环境或提升权限后运行。
+
+当前 git diff / 分支状态：
+
+- 当前分支：`codex/spec-ecommerce-agent`。
+- 本轮修改文档：`docs/decisions.md`、`docs/project-status.md`、`docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`。
+- 本轮未修改后端或前端运行时代码。
+
+状态自检：
+
+- 状态一致：阶段 7 已完成 Alembic 配置、初始 runtime migration、SQLite 启动边界和迁移决策文档。
+- 风险一致：真实 PostgreSQL、连接池、部署变量、凭证和迁移演练仍未接入。
+- 下一步一致：唯一下一步是准备 PostgreSQL 驱动、连接池配置和部署环境变量策略。
+
+下一步唯一任务：准备下一阶段 PostgreSQL 驱动、连接池配置和部署环境变量策略；仍不接入真实支付、物流或 LLM。

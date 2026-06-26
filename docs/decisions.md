@@ -59,3 +59,9 @@
 决策：生产化阶段第一步先把审批单、执行幂等键、审计事件和核心指标从进程内状态迁移到 repository/service 边界，并使用 SQLite-backed 实现验证行为；随后再把 `CUSTOMER_AGENT_DATABASE_URL` 切到 PostgreSQL。
 
 原因：当前最大风险不是数据库品牌，而是高风险动作证据链和幂等状态会随进程重启丢失。先稳定持久化边界，可以在不引入外部依赖和凭证风险的前提下验证业务行为；后续切 PostgreSQL 时只替换配置和迁移层，不重写 Agent 编排、审批和 Tool Runtime。
+
+## 11. Alembic migrations are the production schema source of truth
+
+决策：`Base.metadata.create_all` 只保留为本地 SQLite MVP bootstrap 和测试辅助；进入 PostgreSQL 或任何长期运行环境时，schema 必须通过 Alembic migration 管理。
+
+原因：审批、执行幂等、审计和指标都是可审计证据链。生产 schema 必须可版本化、可回滚、可审查，不能依赖应用导入时隐式建表。

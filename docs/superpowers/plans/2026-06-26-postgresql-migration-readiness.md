@@ -474,7 +474,7 @@ git commit -m "Clarify database startup boundary"
 - Modify: `docs/decisions.md`
 - Modify: `docs/project-status.md`
 
-- [ ] **Step 1: Record migration decision**
+- [x] **Step 1: Record migration decision**
 
 Append to `docs/decisions.md`:
 
@@ -486,7 +486,7 @@ Append to `docs/decisions.md`:
 原因：审批、执行幂等、审计和指标都是可审计证据链。生产 schema 必须可版本化、可回滚、可审查，不能依赖应用导入时隐式建表。
 ```
 
-- [ ] **Step 2: Update project status**
+- [x] **Step 2: Update project status**
 
 In `docs/project-status.md`, add a section:
 
@@ -503,7 +503,7 @@ In `docs/project-status.md`, add a section:
 下一步唯一任务：准备 PostgreSQL 驱动、连接池配置和部署环境变量策略；仍不接入真实支付、物流或 LLM。
 ```
 
-- [ ] **Step 3: Run docs self-check**
+- [x] **Step 3: Run docs self-check**
 
 Run:
 
@@ -513,7 +513,7 @@ git diff -- docs/decisions.md docs/project-status.md
 
 Expected: status, risks, next step, and git diff state match.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```powershell
 git add docs/decisions.md docs/project-status.md
