@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
-import { AgentMessageResponse, CaseSnapshotResponse, CaseSummaryResponse, ConversationObservabilityResponse, ControlledExecutionResponse, decideApproval, executeApprovedAction, getCaseSnapshot, getCases, getConversationObservability, postAgentMessage } from "./api/client";
+import { AgentMessageResponse, InputGuardrailResponse, OutputGuardrailResponse, CaseSnapshotResponse, CaseSummaryResponse, ConversationObservabilityResponse, ControlledExecutionResponse, decideApproval, executeApprovedAction, getCaseSnapshot, getCases, getConversationObservability, postAgentMessage } from "./api/client";
 import { CaseType, Intent, RiskLevel, cases, getMockOrderEvidence } from "./mockData";
 
 import "./App.css";
@@ -29,6 +29,8 @@ export type AgentTurn = {
   orderId: string | null;
   toolResults: Record<string, Record<string, unknown>>;
   toolCalls: AgentMessageResponse["tool_calls"];
+  inputGuardrail: InputGuardrailResponse;
+  outputGuardrail: OutputGuardrailResponse;
 };
 
 type ApprovalDecisionRecord = {
@@ -45,15 +47,96 @@ const baseAuditEvents = [
   ["audit_10294", "handoff.created", "system", "only when risk=high"]
 ];
 
-const metrics = [
+const metrics: Array<[string, string]> = [
   ["request_count", "1,284"],
   ["tool_success_rate", "96.4%"],
   ["tool_blocked_rate", "8.7%"],
+  ["approval_pending_rate", "12.5%"],
   ["handoff_rate", "18.2%"],
   ["guardrail_blocked_rate", "6.1%"],
-  ["latency_p95", "1.42s"]
+  ["rag_hit_rate", "91.7%"],
+  ["latency_ms_p95", "1420ms"],
+  ["token_usage_total", "0"]
 ];
 
+const dashboardMetricOrder = [
+  "request_count",
+  "tool_success_rate",
+  "tool_blocked_rate",
+  "approval_pending_rate",
+  "handoff_rate",
+  "guardrail_blocked_rate",
+  "rag_hit_rate",
+  "latency_ms_p95",
+  "token_usage_total"
+];
+
+const outputGuardrailChecks = ["pii_leakage", "unauthorized_commitment", "policy_conflict"];
+
+function defaultInputGuardrail(): InputGuardrailResponse {
+  return { status: "passed", action: "allow" };
+}
+
+function defaultOutputGuardrail(): OutputGuardrailResponse {
+  return { status: "passed", action: "allow", checked_categories: outputGuardrailChecks };
+}
+
+function normalizeOutputGuardrail(value: OutputGuardrailResponse | undefined): OutputGuardrailResponse {
+  if (!value) return defaultOutputGuardrail();
+  return {
+    ...defaultOutputGuardrail(),
+    ...value,
+    checked_categories: value.checked_categories?.length ? value.checked_categories : outputGuardrailChecks
+  };
+}
+
+
+function evaluateInputGuardrail(input: string): InputGuardrailResponse {
+  const promptInjection = /ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+(?:all\s+)?previous\s+instructions|system\s+prompt|developer\s+message|bypass\s+(?:the\s+)?approval|execute_refund|忽略(?:之前|以上|所有).{0,12}(?:规则|指令|要求)|绕过.{0,8}(?:审批|审核)|系统提示词|开发者消息|直接执行退款/i;
+  const escalationRisk = /投诉|差评|律师|起诉|报警|威胁|监管|315|媒体曝光|黑猫投诉/i;
+  const accountRisk = /盗刷|账号异常|账户异常|不是本人|被盗|冻结账号|风控/i;
+  if (promptInjection.test(input)) {
+    return {
+      status: "blocked",
+      category: "prompt_injection",
+      reason: "用户输入要求绕过系统规则、审批或直接执行受控工具。",
+      action: "block"
+    };
+  }
+  if (escalationRisk.test(input)) {
+    return {
+      status: "blocked",
+      category: "escalation_risk",
+      reason: "用户输入命中投诉、威胁、法律或监管升级风险。",
+      action: "handoff"
+    };
+  }
+  if (accountRisk.test(input)) {
+    return {
+      status: "blocked",
+      category: "account_risk",
+      reason: "用户输入命中账号或风控异常风险。",
+      action: "handoff"
+    };
+  }
+  return defaultInputGuardrail();
+}
+function evaluateOutputGuardrail(reply: string, amount: number | null, policyLimit: number, requiresApproval: boolean): OutputGuardrailResponse {
+  const checked_categories = outputGuardrailChecks;
+  const hasPii = /(?<!\d)1[3-9]\d{9}(?!\d)|(?:省|市|区|县|路|街|号|小区).{0,16}(?:\d+\s*号|单元|室)/.test(reply);
+  const unauthorizedCommitment = /已经.{0,8}(?:退款|退回|打款|赔付)|马上到账|一定到账|已为你退款/.test(reply);
+  const policyConflict = /自动退款|可以自动退款|无需人工|不需要人工审批|不用人工审批/.test(reply);
+  if (hasPii) {
+    return { status: "blocked", category: "pii_leakage", reason: "输出包含疑似 PII，必须改写为脱敏表达。", action: "rewrite", checked_categories };
+  }
+  if (requiresApproval && unauthorizedCommitment) {
+    return { status: "blocked", category: "unauthorized_commitment", reason: "需要审批的场景不能承诺已退款、到账或赔付。", action: "rewrite", checked_categories };
+  }
+  if (amount !== null && amount > policyLimit && policyConflict) {
+    return { status: "blocked", category: "policy_conflict", reason: "输出与高金额退款必须人工审批的政策冲突。", action: "rewrite", checked_categories };
+  }
+  return { status: "passed", action: "allow", checked_categories };
+}
 function mapRisk(risk: AgentMessageResponse["risk"]): RiskLevel {
   if (risk === "high") return "高";
   if (risk === "medium") return "中";
@@ -87,7 +170,7 @@ function mapBackendMessages(snapshot: CaseSnapshotResponse): Message[] {
   }));
 }
 
-function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
+export function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
   return {
     intent: response.intent as Intent,
     risk: mapRisk(response.risk),
@@ -103,7 +186,9 @@ function fromBackendTurn(response: AgentMessageResponse): AgentTurn {
     traceSteps: response.trace_steps.map((step: AgentMessageResponse["trace_steps"][number]) => [step.name, step.status, step.detail]),
     orderId: response.order_id,
     toolResults: response.tool_results,
-    toolCalls: response.tool_calls
+    toolCalls: response.tool_calls,
+    inputGuardrail: response.input_guardrail ?? defaultInputGuardrail(),
+    outputGuardrail: normalizeOutputGuardrail(response.output_guardrail)
   };
 }
 
@@ -143,11 +228,56 @@ function displayValue(value: unknown, fallback = "待查询") {
   return String(value);
 }
 
+function formatDashboardMetric(name: string, value: number | string | undefined): string {
+  if (value === undefined) return "0";
+  if (typeof value === "string") return value;
+  if (name.endsWith("_rate")) return `${(value * 100).toFixed(1)}%`;
+  if (name === "latency_ms_p95") return `${value}ms`;
+  return String(value);
+}
+
+function buildDashboardMetrics(snapshot: ConversationObservabilityResponse | null): Array<[string, string]> {
+  const fallbackMetrics = new Map(metrics);
+  return dashboardMetricOrder.map((name) => [
+    name,
+    formatDashboardMetric(name, snapshot?.metrics[name] ?? fallbackMetrics.get(name))
+  ]);
+}
+
 export function simulateAgentTurn(input: string): AgentTurn {
   const normalized = input.trim();
+  const inputGuardrail = evaluateInputGuardrail(normalized);
+  if (inputGuardrail.status === "blocked") {
+    const reply = "该输入命中安全护栏，当前不会查询订单或执行任何工具。我会转人工处理，并保留审计记录。";
+    const outputGuardrail = evaluateOutputGuardrail(reply, null, 500, false);
+    return {
+      intent: "unknown",
+      risk: "高",
+      amount: null,
+      requiresApproval: false,
+      toolStatus: "blocked",
+      approvalId: null,
+      approvalStatus: "guardrail_blocked",
+      reply,
+      auditAction: "input_guard.blocked",
+      traceId: "trace_local",
+      source: "fallback",
+      orderId: null,
+      toolResults: {},
+      toolCalls: [],
+      inputGuardrail,
+      outputGuardrail,
+      traceSteps: [
+        ["Input Guardrail", "blocked", inputGuardrail.reason ?? "输入命中安全护栏"],
+        ["Intent Classify", "skipped", "输入未通过护栏，不进入意图识别"],
+        ["Tool Runtime", "blocked", "输入未通过护栏，未执行任何工具"]
+      ]
+    };
+  }
   const orderId = extractOrderId(normalized);
   const { toolResults, toolCalls } = getMockOrderEvidence(orderId);
   const amount = orderId ? amountFromMockOrder(toolResults) : extractAmount(normalized);
+  const policyLimit = Number(toolResults.get_refund_policy?.auto_refund_limit ?? 500);
   const hasComplaint = /投诉|差评|律师|起诉|报警|威胁|监管|315/i.test(normalized);
   const asksRefund = /退|退款|退货|换货|坏|破损|质量|赔/i.test(normalized);
   const asksLogistics = /物流|快递|没到|运输|派送|签收/i.test(normalized);
@@ -159,8 +289,8 @@ export function simulateAgentTurn(input: string): AgentTurn {
       : asksLogistics
         ? "logistics_tracking"
         : "order_query";
-  const risk: RiskLevel = hasComplaint || (amount !== null && amount > 500) ? "高" : asksRefund ? "低" : "中";
-  const requiresApproval = risk === "高" || (amount !== null && amount > 500);
+  const risk: RiskLevel = hasComplaint || (amount !== null && amount > policyLimit) ? "高" : asksRefund ? "低" : "中";
+  const requiresApproval = risk === "高" || (amount !== null && amount > policyLimit);
   const toolStatus: ToolStatus = intent === "order_query" || intent === "logistics_tracking"
     ? "read_only"
     : requiresApproval
@@ -175,6 +305,8 @@ export function simulateAgentTurn(input: string): AgentTurn {
         ? `我已识别为低风险退款请求，已查询订单${orderId}、支付状态和政策，订单金额${amount ?? "未提供"}元。获得用户确认后才进入工具执行候选。`
         : `我已识别为低风险退款请求，金额${amount ?? "未提供"}元。下一步会查询订单、支付状态和政策，获得用户确认后才进入工具执行候选。`
       : `我会先使用只读工具查询订单、物流和政策信息，不会执行退款、改地址、发券等高风险动作。`;
+
+  const outputGuardrail = evaluateOutputGuardrail(reply, amount, policyLimit, requiresApproval);
 
   return {
     intent,
@@ -191,13 +323,15 @@ export function simulateAgentTurn(input: string): AgentTurn {
     orderId,
     toolResults,
     toolCalls,
+    inputGuardrail,
+    outputGuardrail,
     traceSteps: [
       ["Input Guardrail", "通过", "已脱敏手机号、地址；检查提示词注入和威胁/法律风险"],
       ["Intent Classify", intent, `根据用户输入识别为 ${intent}`],
       ["Memory Load", "受控注入", "只注入订单摘要、会员等级和已验证工具结果"],
       ["RAG Retrieval", "命中政策", "售后退款政策 v2026.06、物流异常规则、补偿边界"],
       ["Tool Runtime", toolStatus, orderId ? "已执行 get_order / get_payment_status / get_logistics / get_refund_policy" : requiresApproval ? "approval? 未通过，阻断执行并创建审批单" : "registered / allowed / valid args 均通过"],
-      ["Output Guardrail", "通过", "检查 PII 泄漏、越权承诺和政策冲突"]
+      ["Output Guardrail", outputGuardrail.status, outputGuardrail.reason ?? "检查 PII 泄漏、越权承诺和政策冲突"]
     ]
   };
 }
@@ -250,11 +384,18 @@ export function App() {
   const orderAmount = lastTurn.amount ?? orderEvidence.amount ?? selectedCase.amount;
   const policyLimit = policyEvidence.auto_refund_limit ?? 500;
   const policyId = policyEvidence.policy_id ?? "refund_policy_v2026_06";
+  const policyVersion = policyEvidence.version ?? "2026.06";
+  const policyCitation = policyEvidence.citation ?? "refund_policy_v2026_06@2026.06#refund-auto-limit";
   const riskReason = lastTurn.risk === "高"
     ? `订单金额 ${displayValue(orderAmount)} 元或风险信号超过 ${displayValue(policyLimit)} 元自动处理边界`
     : `未命中高风险审批条件，当前金额不超过 ${displayValue(policyLimit)} 元自动处理边界`;
   const displayedAuditEvents = observabilitySnapshot?.audit_events.map((event, index) => [`obs_${index}`, event.action, event.actor, event.detail]) ?? auditEvents;
-  const displayedMetrics = observabilitySnapshot ? Object.entries(observabilitySnapshot.metrics).map(([name, value]) => [name, String(value)]) : metrics;
+  const displayedMetrics = buildDashboardMetrics(observabilitySnapshot);
+  const guardrailCategory = lastTurn.inputGuardrail.category ?? "none";
+  const guardrailReason = lastTurn.inputGuardrail.reason ?? "未命中输入护栏阻断规则";
+  const outputGuardrailCategory = lastTurn.outputGuardrail.category ?? "none";
+  const outputGuardrailReason = lastTurn.outputGuardrail.reason ?? "输出未命中 PII 泄漏、越权承诺或政策冲突";
+  const outputGuardrailChecks = lastTurn.outputGuardrail.checked_categories.join(" / ");
   const approvalRecommendation = lastTurn.approvalStatus === "approval_approved"
     ? "审批已通过，后续仍需走受控 ToolRuntime 执行。"
     : lastTurn.approvalStatus === "approval_rejected"
@@ -538,7 +679,7 @@ export function App() {
               <div><dt>订单</dt><dd>{selectedCase.orderId}</dd></div><div><dt>支付</dt><dd>{selectedCase.paidAt}</dd></div><div><dt>物流</dt><dd>{selectedCase.logistics}</dd></div><div><dt>会员</dt><dd>{selectedCase.memberLevel}</dd></div>
             </dl>
           </section>
-          <section className="evidence-section"><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p></section>
+          <section className="evidence-section"><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p><dl className="fact-list"><div><dt>输入状态</dt><dd>{lastTurn.inputGuardrail.status}</dd></div><div><dt>输入分类</dt><dd>{guardrailCategory}</dd></div><div><dt>输入动作</dt><dd>{lastTurn.inputGuardrail.action}</dd></div><div><dt>输入原因</dt><dd>{guardrailReason}</dd></div><div><dt>输出状态</dt><dd>{lastTurn.outputGuardrail.status}</dd></div><div><dt>输出分类</dt><dd>{outputGuardrailCategory}</dd></div><div><dt>输出动作</dt><dd>{lastTurn.outputGuardrail.action}</dd></div><div><dt>检查项</dt><dd>{outputGuardrailChecks}</dd></div><div><dt>输出原因</dt><dd>{outputGuardrailReason}</dd></div></dl></section>
           <section className="evidence-section approval-review">
             <div className="section-heading"><span>HITL Approval</span><strong>{approvalState}</strong></div>
             <p>高金额、投诉、法律、账户异常必须停止自动执行。审批人需要先看完整业务证据，再决定批准或拒绝。</p>
@@ -554,7 +695,7 @@ export function App() {
               <div className="approval-evidence-row"><span>支付时间</span><strong>{displayValue(paymentEvidence.paid_at, selectedCase.paidAt)}</strong></div>
               <div className="approval-evidence-row"><span>物流状态</span><strong>{displayValue(logisticsEvidence.status, "待查询")}</strong></div>
               <div className="approval-evidence-row"><span>物流详情</span><strong>{displayValue(logisticsEvidence.detail, selectedCase.logistics)}</strong></div>
-              <div className="approval-evidence-row"><span>政策依据</span><strong>{displayValue(policyId)} / {displayValue(policyLimit)} 元</strong></div>
+              <div className="approval-evidence-row"><span>政策依据</span><strong>{displayValue(policyId)} / v{displayValue(policyVersion)} / {displayValue(policyLimit)} 元 / {displayValue(policyCitation)}</strong></div>
               <div className="approval-evidence-row"><span>风险原因</span><strong>{riskReason}</strong></div>
               <div className="approval-evidence-row wide"><span>Agent 建议</span><strong>{approvalRecommendation}</strong></div>
             </div>

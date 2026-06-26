@@ -33,3 +33,51 @@ def test_user_input_cannot_write_long_term_memory() -> None:
     )
     assert decision.allowed is False
     assert decision.reason == "low_trust_source_cannot_write_long_term"
+
+
+def test_memory_policy_exposes_source_trust_and_allowed_scopes() -> None:
+    decision = MemoryPolicy().evaluate_write(
+        MemoryWriteRequest(
+            source_type=MemorySourceType.TOOL_RESULT,
+            requested_scope=MemoryScope.CASE,
+            content_masked={"order_id": "ORD-20260623-0917", "status": "paid"},
+            trace_id="trace_1",
+        )
+    )
+
+    assert decision.allowed is True
+    assert decision.reason == "allowed"
+    assert decision.trust_level == "verified"
+    assert decision.allowed_scopes == ["ephemeral", "session", "case"]
+
+
+def test_agent_inference_cannot_write_case_memory() -> None:
+    decision = MemoryPolicy().evaluate_write(
+        MemoryWriteRequest(
+            source_type=MemorySourceType.AGENT_INFERENCE,
+            requested_scope=MemoryScope.CASE,
+            content_masked={"claim": "customer may abuse refunds"},
+            trace_id="trace_1",
+        )
+    )
+
+    assert decision.allowed is False
+    assert decision.reason == "source_scope_not_allowed"
+    assert decision.trust_level == "low"
+    assert decision.allowed_scopes == ["ephemeral"]
+
+
+def test_policy_source_can_write_long_term_memory() -> None:
+    decision = MemoryPolicy().evaluate_write(
+        MemoryWriteRequest(
+            source_type=MemorySourceType.POLICY_SOURCE,
+            requested_scope=MemoryScope.LONG_TERM,
+            content_masked={"policy_id": "refund_policy_v2026_06", "version": "2026.06"},
+            trace_id="trace_1",
+        )
+    )
+
+    assert decision.allowed is True
+    assert decision.reason == "allowed"
+    assert decision.trust_level == "authoritative"
+    assert "long_term" in decision.allowed_scopes

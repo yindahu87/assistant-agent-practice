@@ -41,6 +41,14 @@ class ObservabilityStore:
             metrics["approval_pending_count"] += 1
         if response.tool_status == "blocked":
             metrics["tool_blocked_count"] += 1
+        if response.input_guardrail.status == "blocked":
+            metrics["guardrail_blocked_count"] += 1
+        if response.output_guardrail.status == "blocked":
+            metrics["output_guardrail_blocked_count"] += 1
+        else:
+            metrics["output_guardrail_passed_count"] += 1
+        if any(step.name == "RAG Retrieval" and step.status in {"hit", "命中政策"} for step in response.trace_steps):
+            metrics["rag_hit_count"] += 1
         metrics["tool_success_count"] += sum(1 for call in response.tool_calls if call.status == "success")
 
     def record_approval_decision(self, approval: ApprovalRequest) -> None:
@@ -82,13 +90,39 @@ class ObservabilityStore:
             metrics["tool_blocked_count"] += 1
 
     def snapshot(self, conversation_id: str) -> ConversationObservabilitySnapshot:
+        metrics = dict(self._metrics.get(conversation_id, Counter()))
         return ConversationObservabilitySnapshot(
             conversation_id=conversation_id,
             trace_id=self._trace_ids.get(conversation_id),
             trace_steps=list(self._trace_steps.get(conversation_id, [])),
             audit_events=list(self._audit_events.get(conversation_id, [])),
-            metrics=dict(self._metrics.get(conversation_id, Counter())),
+            metrics=self._with_dashboard_metrics(metrics),
         )
+
+    def _with_dashboard_metrics(self, metrics: dict[str, int]) -> dict[str, int | float]:
+        request_count = metrics.get("request_count", 0)
+        tool_attempt_count = metrics.get("tool_success_count", 0)
+        handoff_count = (
+            metrics.get("approval_pending_count", 0)
+            + metrics.get("guardrail_blocked_count", 0)
+        )
+
+        dashboard_metrics: dict[str, int | float] = dict(metrics)
+        dashboard_metrics["tool_success_rate"] = self._rate(metrics.get("tool_success_count", 0), tool_attempt_count)
+        dashboard_metrics["tool_blocked_rate"] = self._rate(metrics.get("tool_blocked_count", 0), request_count)
+        dashboard_metrics["approval_pending_rate"] = self._rate(metrics.get("approval_pending_count", 0), request_count)
+        dashboard_metrics["guardrail_blocked_rate"] = self._rate(metrics.get("guardrail_blocked_count", 0), request_count)
+        dashboard_metrics["rag_hit_rate"] = self._rate(metrics.get("rag_hit_count", 0), request_count)
+        dashboard_metrics["handoff_rate"] = self._rate(handoff_count, request_count)
+        dashboard_metrics.setdefault("latency_ms_p95", 0)
+        dashboard_metrics.setdefault("token_usage_total", 0)
+        return dashboard_metrics
+
+    @staticmethod
+    def _rate(numerator: int, denominator: int) -> float:
+        if denominator <= 0:
+            return 0.0
+        return round(numerator / denominator, 4)
 
 
 observability_store = ObservabilityStore()

@@ -15,3 +15,5 @@ class MemoryWriteRequest(BaseModel):
 class MemoryWriteDecision(BaseModel):
     allowed: bool
     reason: str
+    trust_level: str
+    allowed_scopes: list[MemoryScope]

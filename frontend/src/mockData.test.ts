@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+﻿import { describe, expect, it } from "vitest";
 
 import { cases, getMockOrderEvidence } from "./mockData";
 
@@ -11,6 +11,9 @@ describe("mockData", () => {
     expect(evidence.toolResults.get_payment_status.status).toBe("paid");
     expect(evidence.toolResults.get_logistics.status).toBe("in_transit_exception");
     expect(evidence.toolResults.get_refund_policy.auto_refund_limit).toBe(500);
+    expect(evidence.toolResults.get_refund_policy.policy_id).toBe("refund_policy_v2026_06");
+    expect(evidence.toolResults.get_refund_policy.version).toBe("2026.06");
+    expect(evidence.toolResults.get_refund_policy.citation).toBe("refund_policy_v2026_06@2026.06#refund-auto-limit");
     expect(evidence.toolCalls.map((call) => call.tool_name)).toEqual([
       "get_order",
       "get_payment_status",

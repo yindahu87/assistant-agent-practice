@@ -1,4 +1,5 @@
 .superpowers/
+.idea/
 .venv/
 backend/.venv/
 __pycache__/

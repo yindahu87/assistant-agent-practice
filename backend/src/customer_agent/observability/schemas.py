@@ -23,4 +23,4 @@ class ConversationObservabilitySnapshot(BaseModel):
     trace_id: str | None = None
     trace_steps: list[ObservabilityTraceStep] = Field(default_factory=list)
     audit_events: list[ObservabilityAuditEvent] = Field(default_factory=list)
-    metrics: dict[str, int] = Field(default_factory=dict)
+    metrics: dict[str, int | float] = Field(default_factory=dict)

@@ -2,6 +2,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from customer_agent.guardrails.schemas import InputGuardrailResult, OutputGuardrailResult
+
 
 class AgentMessageRequest(BaseModel):
     conversation_id: str
@@ -40,6 +42,8 @@ class AgentMessageResponse(BaseModel):
     order_id: str | None = None
     tool_results: dict[str, Any] = Field(default_factory=dict)
     tool_calls: list[ToolCallSummary] = Field(default_factory=list)
+    input_guardrail: InputGuardrailResult = Field(default_factory=InputGuardrailResult)
+    output_guardrail: OutputGuardrailResult = Field(default_factory=OutputGuardrailResult)
     requires_approval: bool
     approval_status: str
     approval_id: str | None = None

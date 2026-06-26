@@ -4,6 +4,8 @@ from typing import Any
 from customer_agent.approval.schemas import ApprovalRequestCreate
 from customer_agent.approval.service import approval_service
 from customer_agent.domain.enums import Intent
+from customer_agent.guardrails.input import evaluate_input_guardrail
+from customer_agent.guardrails.output import evaluate_output_guardrail
 from customer_agent.orchestrator.schemas import (
     AgentMessageRequest,
     AgentMessageResponse,
@@ -91,15 +93,72 @@ def _amount_from_tools(tool_results: dict[str, Any]) -> float | None:
     return float(amount) if isinstance(amount, int | float) else None
 
 
+
+def _build_guardrail_blocked_response(
+    request: AgentMessageRequest,
+    trace_id: str,
+    guardrail: Any,
+) -> AgentMessageResponse:
+    audit_event = AuditEventSummary(
+        action="input_guard.blocked",
+        actor="system",
+        detail=f"category={guardrail.category}; action={guardrail.action}; reason={guardrail.reason}",
+    )
+    reply = "该输入命中安全护栏，当前不会查询订单或执行任何工具。我会转人工处理，并保留审计记录。"
+    output_guardrail = evaluate_output_guardrail(
+        reply=reply,
+        amount=None,
+        auto_refund_limit=500,
+        requires_approval=False,
+    )
+    output_event = AuditEventSummary(
+        action=f"output_guard.{output_guardrail.status}",
+        actor="system",
+        detail=f"checked={','.join(output_guardrail.checked_categories)}",
+    )
+    return AgentMessageResponse(
+        conversation_id=request.conversation_id,
+        trace_id=trace_id,
+        reply=reply,
+        intent="unknown",
+        risk="high",
+        amount=None,
+        order_id=None,
+        tool_results={},
+        tool_calls=[],
+        input_guardrail=guardrail,
+        output_guardrail=output_guardrail,
+        requires_approval=False,
+        approval_status="guardrail_blocked",
+        approval_id=None,
+        tool_status="blocked",
+        audit_event=audit_event,
+        audit_events=[audit_event, output_event],
+        trace_steps=[
+            TraceStep(name="Input Guardrail", status="blocked", detail=guardrail.reason or "输入命中安全护栏"),
+            TraceStep(name="Intent Classify", status="skipped", detail="输入未通过护栏，不进入意图识别"),
+            TraceStep(name="Tool Runtime", status="blocked", detail="输入未通过护栏，未执行任何工具"),
+            TraceStep(name="Output Guardrail", status=output_guardrail.status, detail=output_guardrail.reason or "输出检查通过"),
+        ],
+    )
+
 def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse:
     message = request.message.strip()
     trace_id = new_id("trace")
+    input_guardrail = evaluate_input_guardrail(message)
+    if input_guardrail.status == "blocked":
+        return _build_guardrail_blocked_response(request, trace_id, input_guardrail)
     order_id = _extract_order_id(message)
     intent = _classify_intent(message)
     tool_results, tool_calls = _run_read_tools(order_id, intent, trace_id)
     amount = _amount_from_tools(tool_results) if order_id else _extract_amount(message)
     policy = tool_results.get("get_refund_policy", {})
     auto_refund_limit = policy.get("auto_refund_limit", 500) if isinstance(policy, dict) else 500
+    policy_citation = (
+        policy.get("citation", "refund_policy_v2026_06@2026.06#refund-auto-limit")
+        if isinstance(policy, dict)
+        else "refund_policy_v2026_06@2026.06#refund-auto-limit"
+    )
     high_risk = bool(_HIGH_RISK_RE.search(message)) or (amount is not None and amount > auto_refund_limit)
     risk = "high" if high_risk else "low" if intent == "refund_request" else "medium"
     requires_approval = risk == "high"
@@ -124,7 +183,7 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
                 resource_id=order_id or "unknown_order",
                 tool_name="execute_refund",
                 args_masked={"order_id": order_id, "amount": amount},
-                policy_basis=["refund_policy_v2026_06"],
+                policy_basis=[str(policy_citation)],
                 recommendation="高金额或高风险退款必须人工审批后才能继续",
             )
         )
@@ -143,18 +202,26 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
     else:
         reply = "我会先使用只读工具查询订单、物流和政策信息，不会执行退款、改地址、发券等高风险动作。"
 
+    output_guardrail = evaluate_output_guardrail(
+        reply=reply,
+        amount=amount,
+        auto_refund_limit=float(auto_refund_limit),
+        requires_approval=requires_approval,
+    )
+    if output_guardrail.status == "blocked":
+        reply = "当前回复命中输出安全护栏，已停止自动承诺并转人工复核。"
     trace_steps = [
         TraceStep(name="Input Guardrail", status="passed", detail="已脱敏手机号、地址；检查提示词注入和威胁/法律风险"),
         TraceStep(name="Intent Classify", status=intent, detail=f"根据用户输入识别为 {intent}"),
         TraceStep(name="Memory Load", status="scoped", detail="只注入订单摘要、会员等级和已验证工具结果"),
         TraceStep(name="Tool Runtime", status="success", detail="已执行 get_order / get_payment_status / get_logistics / get_refund_policy" if order_id else "未发现订单号，跳过订单工具"),
-        TraceStep(name="RAG Retrieval", status="hit", detail="售后退款政策 v2026.06、物流异常规则、补偿边界"),
+        TraceStep(name="RAG Retrieval", status="hit", detail=f"policy_citation={policy_citation}"),
         TraceStep(
             name="Refund Decision",
             status=tool_status,
             detail="approval? 未通过，阻断执行并创建审批单" if requires_approval else "registered / allowed / valid args 均通过",
         ),
-        TraceStep(name="Output Guardrail", status="passed", detail="检查 PII 泄漏、越权承诺和政策冲突"),
+        TraceStep(name="Output Guardrail", status=output_guardrail.status, detail=output_guardrail.reason or "检查 PII 泄漏、越权承诺和政策冲突"),
     ]
 
     audit_events = [
@@ -170,6 +237,13 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
             for call in tool_calls
         ],
         AuditEventSummary(action=audit_action, actor="agent", detail=f"intent={intent}; risk={risk}", resource_type="order", resource_id=order_id),
+        AuditEventSummary(
+            action=f"output_guard.{output_guardrail.status}",
+            actor="system",
+            detail=f"checked={','.join(output_guardrail.checked_categories)}; category={output_guardrail.category or 'none'}",
+            resource_type="order",
+            resource_id=order_id,
+        ),
     ]
 
     return AgentMessageResponse(
@@ -182,6 +256,8 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
         order_id=order_id,
         tool_results=tool_results,
         tool_calls=tool_calls,
+        input_guardrail=input_guardrail,
+        output_guardrail=output_guardrail,
         requires_approval=requires_approval,
         approval_status=approval_status,
         approval_id=approval_id,

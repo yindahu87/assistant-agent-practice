@@ -104,6 +104,11 @@ describe("postAgentMessage", () => {
           requires_approval: true,
           approval_status: "approval_pending",
           tool_status: "blocked",
+          output_guardrail: {
+            status: "passed",
+            action: "allow",
+            checked_categories: ["pii_leakage", "unauthorized_commitment", "policy_conflict"]
+          },
           audit_event: { action: "approval.created", actor: "agent", detail: "intent=refund_request" },
           trace_steps: []
         })
@@ -112,7 +117,11 @@ describe("postAgentMessage", () => {
 
     await expect(
       postAgentMessage({ conversation_id: "conv_1", message: "我要退 1269 元" })
-    ).resolves.toMatchObject({ tool_status: "blocked", approval_status: "approval_pending" });
+    ).resolves.toMatchObject({
+      tool_status: "blocked",
+      approval_status: "approval_pending",
+      output_guardrail: { status: "passed" }
+    });
     expect(fetch).toHaveBeenCalledWith(
       "/api/agent/message",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ conversation_id: "conv_1", message: "我要退 1269 元" }) })

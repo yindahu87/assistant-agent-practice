@@ -44,6 +44,7 @@ REFUND_POLICY = {
     "policy_id": "refund_policy_v2026_06",
     "version": "2026.06",
     "auto_refund_limit": 500,
+    "citation": "refund_policy_v2026_06@2026.06#refund-auto-limit",
     "requires_user_confirmation": True,
     "high_risk_handoff": ["投诉", "差评", "法律", "账户异常", "高金额"],
 }

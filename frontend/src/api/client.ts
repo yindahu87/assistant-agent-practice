@@ -1,3 +1,18 @@
+export type InputGuardrailResponse = {
+  status: "passed" | "blocked";
+  category?: string | null;
+  reason?: string | null;
+  action: "allow" | "block" | "handoff";
+};
+
+export type OutputGuardrailResponse = {
+  status: "passed" | "blocked";
+  category?: string | null;
+  reason?: string | null;
+  action: "allow" | "rewrite";
+  checked_categories: string[];
+};
+
 export type CaseSummaryResponse = {
   case_id: string;
   customer: string;
@@ -104,6 +119,8 @@ export type AgentMessageResponse = {
   amount: number | null;
   order_id: string | null;
   tool_results: Record<string, Record<string, unknown>>;
+  input_guardrail: InputGuardrailResponse;
+  output_guardrail: OutputGuardrailResponse;
   tool_calls: Array<{
     tool_name: string;
     status: string;
