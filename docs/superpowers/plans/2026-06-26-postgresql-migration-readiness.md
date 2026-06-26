@@ -200,7 +200,7 @@ git commit -m "Add Alembic migration scaffold"
 - Create: `backend/migrations/versions/20260626_0001_runtime_persistence.py`
 - Modify: `backend/tests/test_migrations.py`
 
-- [ ] **Step 1: Extend the failing migration test**
+- [x] **Step 1: Extend the failing migration test**
 
 Append to `backend/tests/test_migrations.py`:
 
@@ -233,7 +233,7 @@ def test_alembic_upgrade_creates_runtime_tables(tmp_path) -> None:
     }.issubset(tables)
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run:
 
@@ -246,7 +246,7 @@ Pop-Location
 
 Expected: fail because there is no migration version.
 
-- [ ] **Step 3: Add initial migration**
+- [x] **Step 3: Add initial migration**
 
 Create `backend/migrations/versions/20260626_0001_runtime_persistence.py`:
 
@@ -347,7 +347,7 @@ def downgrade() -> None:
     op.drop_table("approval_requests")
 ```
 
-- [ ] **Step 4: Run migration test**
+- [x] **Step 4: Run migration test**
 
 Run:
 
@@ -360,7 +360,7 @@ Pop-Location
 
 Expected: pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add backend/migrations/versions/20260626_0001_runtime_persistence.py backend/tests/test_migrations.py

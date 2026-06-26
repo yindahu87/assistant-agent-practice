@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-阶段 7：PostgreSQL 迁移准备与 Schema 版本化已开始执行；Task 1 Alembic Dependency and Configuration 已完成。
+阶段 7：PostgreSQL 迁移准备与 Schema 版本化已开始执行；Task 2 Initial Runtime Persistence Migration 已完成。
 
 阶段 6：生产化规划已开始，第一块聚焦持久化与运行时可靠性；SQLite-backed 持久化与运行时可靠性切片已完成，Task 6 Documentation and Stage Status 已完成。
 
@@ -48,7 +48,7 @@
 
 ## 下一步
 
-阶段 7 Task 1 Alembic Dependency and Configuration 已完成。下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 2：Initial Runtime Persistence Migration。
+阶段 7 Task 2 Initial Runtime Persistence Migration 已完成。下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 3：Startup Boundary and Health Regression。
 
 ## 阶段结束提醒
 
@@ -942,4 +942,50 @@ TDD 记录：
 
 下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 2：Initial Runtime Persistence Migration。
 
-阶段结束提醒：本轮工程阶段已结束，建议新开会话执行新的工程阶段。
+## 阶段 7 Task 2：Initial Runtime Persistence Migration（2026-06-26）
+
+阶段 7 的第二个实现任务已完成：当前 runtime persistence schema 已固化为第一条 Alembic migration，`alembic upgrade head` 可以在本地 SQLite 测试库中创建审批、执行幂等、审计事件和指标事件表。
+
+已完成：
+
+- 修改 `backend/tests/test_migrations.py`，新增 `test_alembic_upgrade_creates_runtime_tables()`，通过真实 `python -m alembic upgrade head` 验证 migration 建表结果。
+- 新增 `backend/migrations/versions/20260626_0001_runtime_persistence.py`，创建 `approval_requests`、`controlled_execution_keys`、`audit_events` 和 `metric_events` 四张 runtime persistence 表。
+- 更新 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`，将 Task 2 步骤标记为完成。
+
+关键设计决策与原因：
+
+- 初始 migration 显式创建四张表和关键索引：审批、幂等、审计和指标都属于高风险动作证据链，schema 必须能被审查和回滚，不能只靠 `Base.metadata.create_all` 隐式建表。
+- `controlled_execution_keys.idempotency_key` 使用唯一索引：它是阻断重复受控执行的数据库硬边界，后续迁移 PostgreSQL 时也必须保留。
+- migration 测试使用 workspace 内自清理 SQLite 文件：避免 pytest `tmp_path` 在当前 Windows 沙箱中触发临时目录权限问题，同时仍通过真实 Alembic 命令验证建表行为。
+
+本轮验证：
+
+- 红灯验证：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest tests/test_migrations.py`，失败原因为 `alembic upgrade head` 后只有 `alembic_version`，缺少四张 runtime 表，符合 TDD 预期。
+- 目标测试：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest tests/test_migrations.py`，2 passed，1 个 pytest cache 写入 warning。
+- 后端完整测试尝试：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest` 运行到 37 passed，但 7 个使用 `tmp_path` 的测试在 setup 阶段因当前沙箱无法扫描临时目录而报 `PermissionError`；本轮无法使用提升权限复验完整套件。
+
+如何验证这份改动的效果：
+
+1. 运行 `backend/tests/test_migrations.py`，确认 `alembic upgrade head` 会创建四张 runtime 表。
+2. 查看 `backend/migrations/versions/20260626_0001_runtime_persistence.py`，确认 `upgrade()` 和 `downgrade()` 都包含四张表。
+3. 如环境允许提升权限或具备正常 Temp 权限，运行后端完整 `pytest` 做全量回归。
+
+当前遗留问题、风险和未完成项：
+
+- 完整后端 pytest 本轮受沙箱 Temp 权限限制未能跑完；已确认失败点在 pytest `tmp_path` setup，而不是业务断言。
+- Task 3 仍需调整启动边界，避免业务模块 import 时隐式调用 `initialize_database()`。
+- 真实 PostgreSQL、驱动、连接池、部署环境变量和迁移演练仍未接入。
+
+当前 git diff / 分支状态：
+
+- 当前分支：`codex/spec-ecommerce-agent`。
+- 本轮新增文件：`backend/migrations/versions/20260626_0001_runtime_persistence.py`。
+- 本轮修改文件：`backend/tests/test_migrations.py`、`docs/project-status.md`、`docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`。
+
+状态自检：
+
+- 状态一致：阶段 7 Task 2 已完成，初始 runtime persistence migration 已创建。
+- 风险一致：完整后端 pytest 受环境权限限制，真实 PostgreSQL 仍未接入。
+- 下一步一致：唯一下一步是执行 Task 3：Startup Boundary and Health Regression。
+
+下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 3：Startup Boundary and Health Regression。
