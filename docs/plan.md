@@ -95,3 +95,20 @@
 - Audit Trail 和 Dashboard 核心计数至少对审批、执行和关键 Agent 响应具备持久化来源。
 - `/api/health` 返回数据库状态。
 - 后端完整 `pytest` 通过。
+
+## 阶段 7：PostgreSQL 迁移准备与 Schema 版本化
+
+任务：
+
+- 引入 Alembic migration 边界，让生产 schema 具备版本、审查和回滚路径。
+- 将当前 runtime persistence schema 固化为初始 migration。
+- 明确 `Base.metadata.create_all` 只用于本地 SQLite bootstrap 和测试辅助，不作为生产建表方式。
+- 调整应用启动边界，避免业务模块 import 时隐式创建生产 schema。
+- 为后续 PostgreSQL 驱动、连接池配置、部署环境变量和迁移演练留出明确入口。
+
+验收条件：
+
+- `alembic upgrade head` 能在本地 SQLite 测试库创建当前 runtime persistence 表。
+- migration 创建的表与当前 `persistence.models` 的核心表一致。
+- 后端完整 `pytest` 通过。
+- `docs/project-status.md` 能查到阶段 7 当前任务、风险和下一步。

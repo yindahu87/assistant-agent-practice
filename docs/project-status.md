@@ -4,6 +4,8 @@
 
 ## 当前阶段
 
+阶段 7：PostgreSQL 迁移准备与 Schema 版本化已进入规划阶段；已新增阶段 7 实施计划，尚未开始代码实现。
+
 阶段 6：生产化规划已开始，第一块聚焦持久化与运行时可靠性；SQLite-backed 持久化与运行时可靠性切片已完成，Task 6 Documentation and Stage Status 已完成。
 
 阶段 5：Eval、Dashboard 与生产化预留已完成总体验收。
@@ -46,7 +48,7 @@
 
 ## 下一步
 
-阶段 6 SQLite-backed 持久化与运行时可靠性切片已完成。下一步唯一任务：整理当前 git diff，决定提交策略并准备阶段 6 收尾提交。
+阶段 6 SQLite-backed 持久化与运行时可靠性切片已完成并已提交。下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 1：Alembic Dependency and Configuration。
 
 ## 阶段结束提醒
 
@@ -116,6 +118,7 @@
 下一步唯一任务：实现 RAG mock 政策检索，返回 `policy_id`、`version` 和 `citation`，并接入退款判断证据链。
 
 阶段结束提醒：本轮工程阶段已结束，建议新开会话执行新的工程阶段。
+
 ## 阶段 4 RAG 更新（2026-06-25）
 
 阶段 4 的 RAG mock 政策检索已完成：退款判断现在可以追溯到 mock 政策 `policy_id`、`version` 和 `citation`。
@@ -834,5 +837,55 @@ TDD 记录：
 - git diff 一致：阶段 6 runtime 变更和 `AGENTS.md` 协作规则变更已明确分离；本状态小节用于记录提交策略，应随阶段 6 staged 变更一起提交。
 
 下一步唯一任务：将本轮 `docs/project-status.md` 状态记录暂存到阶段 6 收尾提交中，然后提交 staged 的阶段 6 runtime 变更；`AGENTS.md` 是否单独提交需另行确认。
+
+阶段结束提醒：本轮工程阶段已结束，建议新开会话执行新的工程阶段。
+
+## 阶段 7 规划：PostgreSQL Migration Readiness（2026-06-26）
+
+阶段 6 收尾提交已完成，当前工作区曾经的阶段 6 runtime 变更已落盘为两个独立提交：
+
+- `a98ee76 Implement SQLite-backed runtime persistence`
+- `4521d55 Clarify change reporting workflow`
+
+本轮继续推进的下一步是规划阶段 7，不新增后端或前端运行时代码。阶段 7 聚焦 PostgreSQL 迁移准备与 schema 版本化，第一步不是接入真实 PostgreSQL，而是先建立 Alembic migration 边界。
+
+已完成：
+
+- 新增实施计划：`docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`。
+- 更新 `docs/plan.md`，新增阶段 7：PostgreSQL 迁移准备与 Schema 版本化。
+- 更新本状态文档顶部的当前阶段和下一步，避免继续指向已经完成的阶段 6 提交任务。
+
+关键设计决策与原因：
+
+- 先做 Alembic migration 边界，再接真实 PostgreSQL：审批、执行幂等、审计和指标表已经成为可审计证据链，生产 schema 需要版本化、可审查、可回滚，不能依赖应用导入时隐式 `create_all`。
+- 阶段 7 Task 1 只引入 Alembic 配置与迁移环境：它为后续初始 migration、启动边界调整和 PostgreSQL 连接策略打基础，不混入真实支付、物流、LLM 或外部生产系统。
+- `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 使用任务拆分方式记录每一步测试、实现和提交边界，便于后续按任务执行和复核。
+
+本轮验证：
+
+- 已核对 `git status --short --branch`：阶段 6 两个提交后工作区干净。
+- 已核对 `git log --oneline -5`：最近两个提交分别为阶段 6 runtime 和 `AGENTS.md` 协作规则。
+- 本轮只新增/修改规划文档，未修改后端或前端运行时代码，因此未重新运行后端 pytest、前端 test 或 build。
+
+当前遗留问题、风险和未完成项：
+
+- Alembic 还未接入，当前生产 schema 版本化仍未实现。
+- 真实 PostgreSQL、PostgreSQL 驱动、连接池、部署环境变量、备份恢复和迁移演练仍未接入。
+- 阶段 7 计划中的代码片段需要在执行任务时按现有 `main.py` 和测试结构再次核对，不能跳过 TDD 验证。
+
+当前 git diff / 分支状态：
+
+- 当前分支：`codex/spec-ecommerce-agent`。
+- 本轮新增文件：`docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`。
+- 本轮修改文件：`docs/plan.md`、`docs/project-status.md`。
+- 阶段 6 runtime 和 `AGENTS.md` 协作规则已分别提交，当前新 diff 只包含阶段 7 规划与状态同步。
+
+状态自检：
+
+- 状态一致：阶段 6 已提交完成，阶段 7 已进入规划阶段。
+- 风险一致：真实 PostgreSQL 和 migration 仍未实现，当前只完成计划与里程碑更新。
+- 下一步一致：唯一下一步是执行阶段 7 Task 1：Alembic Dependency and Configuration。
+
+下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 1：Alembic Dependency and Configuration。
 
 阶段结束提醒：本轮工程阶段已结束，建议新开会话执行新的工程阶段。
