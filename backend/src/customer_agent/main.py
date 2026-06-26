@@ -8,9 +8,11 @@ from customer_agent.api.memory import router as memory_router
 from customer_agent.api.observability import router as observability_router
 from customer_agent.api.production_readiness import router as production_readiness_router
 from customer_agent.core.config import get_settings
+from customer_agent.core.database import initialize_local_database_if_needed
 
 
 def create_app() -> FastAPI:
+    initialize_local_database_if_needed()
     app = FastAPI(title=get_settings().service_name)
     app.include_router(health_router)
     app.include_router(observability_router)

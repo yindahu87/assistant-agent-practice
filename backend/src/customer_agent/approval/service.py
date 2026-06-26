@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from customer_agent.approval.schemas import ApprovalDecisionCreate, ApprovalRequest, ApprovalRequestCreate
-from customer_agent.core.database import SessionLocal, initialize_database
+from customer_agent.core.database import SessionLocal
 from customer_agent.domain.enums import ApprovalStatus
 from customer_agent.persistence.repositories import ApprovalRepository
 
@@ -46,5 +46,4 @@ class ApprovalService:
         return self._repository.save(updated)
 
 
-initialize_database()
 approval_service = ApprovalService()

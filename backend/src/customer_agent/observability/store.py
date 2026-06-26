@@ -1,7 +1,7 @@
 from collections import Counter, defaultdict
 
 from customer_agent.approval.schemas import ApprovalRequest, ControlledToolExecutionResponse
-from customer_agent.core.database import SessionLocal, initialize_database
+from customer_agent.core.database import SessionLocal
 from customer_agent.orchestrator.schemas import AgentMessageResponse
 from customer_agent.observability.schemas import (
     ConversationObservabilitySnapshot,
@@ -153,5 +153,4 @@ class ObservabilityStore:
         return round(numerator / denominator, 4)
 
 
-initialize_database()
 observability_store = ObservabilityStore()

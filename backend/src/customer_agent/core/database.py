@@ -24,6 +24,11 @@ def initialize_database(target_engine: Engine = engine) -> None:
     Base.metadata.create_all(bind=target_engine)
 
 
+def initialize_local_database_if_needed() -> None:
+    if get_settings().database_url.startswith("sqlite"):
+        initialize_database()
+
+
 def get_session() -> Iterator[Session]:
     with SessionLocal() as session:
         yield session

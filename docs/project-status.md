@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-阶段 7：PostgreSQL 迁移准备与 Schema 版本化已开始执行；Task 2 Initial Runtime Persistence Migration 已完成。
+阶段 7：PostgreSQL 迁移准备与 Schema 版本化已开始执行；Task 3 Startup Boundary and Health Regression 已完成。
 
 阶段 6：生产化规划已开始，第一块聚焦持久化与运行时可靠性；SQLite-backed 持久化与运行时可靠性切片已完成，Task 6 Documentation and Stage Status 已完成。
 
@@ -48,7 +48,7 @@
 
 ## 下一步
 
-阶段 7 Task 2 Initial Runtime Persistence Migration 已完成。下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 3：Startup Boundary and Health Regression。
+阶段 7 Task 3 Startup Boundary and Health Regression 已完成。下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 4：Documentation and Status Closeout。
 
 ## 阶段结束提醒
 
@@ -989,3 +989,56 @@ TDD 记录：
 - 下一步一致：唯一下一步是执行 Task 3：Startup Boundary and Health Regression。
 
 下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 3：Startup Boundary and Health Regression。
+
+## 阶段 7 Task 3：Startup Boundary and Health Regression（2026-06-26）
+
+阶段 7 的第三个实现任务已完成：数据库 schema bootstrap 不再由审批服务或观测存储模块在 import 时隐式触发，而是收口到 FastAPI `create_app()` 启动路径。当前只在 SQLite URL 下调用本地 `create_all()`，为后续 PostgreSQL 环境保留 Alembic 作为生产 schema 边界。
+
+已完成内容：
+
+- 修改 `backend/src/customer_agent/core/database.py`，新增 `initialize_local_database_if_needed()`。它的作用是把 SQLite 本地/测试 bootstrap 和未来 PostgreSQL migration 边界区分开：SQLite 仍可自动建表，非 SQLite 不会绕过 Alembic 隐式建表。
+- 修改 `backend/src/customer_agent/main.py`，在 `create_app()` 中调用 `initialize_local_database_if_needed()`。这让应用启动成为唯一的本地 schema bootstrap 入口，避免业务服务模块导入时产生数据库副作用。
+- 修改 `backend/src/customer_agent/approval/service.py` 和 `backend/src/customer_agent/observability/store.py`，移除 import-time `initialize_database()` 调用。审批、审计和指标服务现在只负责业务读写，不负责 schema 创建。
+- 修改 `backend/tests/test_health.py`，将 `request_health()` 提升到模块作用域，新增健康接口 database shape 回归测试，并新增 `create_app()` 调用本地数据库初始化的边界测试。
+- 更新 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`，将 Task 3 步骤标记为完成。
+
+关键设计决策与原因：
+
+- `initialize_database()` 继续保留：它仍是测试和本地 SQLite bootstrap 的底层能力，避免为了迁移边界一次性重写现有测试与 MVP 启动方式。
+- `initialize_local_database_if_needed()` 增加 SQLite 判断：这是为了明确 `create_all()` 只服务本地 SQLite fallback；未来 `CUSTOMER_AGENT_DATABASE_URL` 指向 PostgreSQL 时，schema 应由 Alembic migration 管理。
+- 移除服务模块 import 副作用：审批和 Observability 都承载资金动作证据链，模块导入不应悄悄改变数据库结构，否则生产部署、迁移审计和故障定位都会变得不透明。
+- 健康接口只保留 `database.status`：当前 health contract 只声明数据库可用性，不暴露迁移版本、连接池细节或内部 schema 信息，避免提前承诺尚未完成的生产能力。
+
+本轮验证：
+
+- 红灯验证：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest tests/test_health.py`，新增启动边界测试先失败，原因是 `customer_agent.main` 尚无 `initialize_local_database_if_needed`。
+- 目标测试：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest tests/test_health.py`，3 passed，1 个 pytest cache 写入 warning。
+- 迁移回归：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest tests/test_migrations.py`，2 passed，1 个 pytest cache 写入 warning。
+- 完整后端 pytest 尝试：`$env:PYTHONPATH='src'; .venv\Scripts\python.exe -m pytest`，39 passed；7 个依赖 pytest `tmp_path` 的测试在 setup 阶段因当前 Windows 沙箱 `%TEMP%` 下 `.lock` 创建权限报 `PermissionError`，不是业务断言失败。
+
+如何验证这份改动的效果：
+
+1. 运行 `backend/tests/test_health.py`，确认 `create_app()` 会调用本地数据库初始化函数，且 `/api/health` 的 `database` 字段只暴露 `status`。
+2. 查看 `backend/src/customer_agent/approval/service.py` 和 `backend/src/customer_agent/observability/store.py`，确认文件末尾不再调用 `initialize_database()`。
+3. 查看 `backend/src/customer_agent/core/database.py`，确认 `initialize_local_database_if_needed()` 只在 `database_url` 以 `sqlite` 开头时执行 `initialize_database()`。
+
+当前遗留问题、风险和未完成项：
+
+- 完整后端 pytest 本轮仍受当前 Windows 沙箱 Temp 权限限制，依赖 `tmp_path` 的 7 个测试无法完成 setup；目标测试和迁移测试已通过。
+- 真实 PostgreSQL、驱动、连接池、部署环境变量和迁移演练仍未接入。
+- Alembic migration 已存在，但应用启动尚未执行生产迁移检查或失败快停；这应在后续任务中结合真实 PostgreSQL 策略处理。
+
+当前 git diff / 分支状态：
+
+- 当前分支：`codex/spec-ecommerce-agent`。
+- 本轮修改实现文件：`backend/src/customer_agent/core/database.py`、`backend/src/customer_agent/main.py`、`backend/src/customer_agent/approval/service.py`、`backend/src/customer_agent/observability/store.py`。
+- 本轮修改测试文件：`backend/tests/test_health.py`。
+- 本轮修改文档：`docs/project-status.md`、`docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md`。
+
+状态自检：
+
+- 状态一致：阶段 7 Task 3 已完成，启动边界已从服务模块 import 副作用收口到 app factory。
+- 风险一致：完整 pytest 受环境权限限制，真实 PostgreSQL 与生产迁移检查仍未接入。
+- 下一步一致：唯一下一步是执行 Task 4：Documentation and Status Closeout。
+
+下一步唯一任务：按 `docs/superpowers/plans/2026-06-26-postgresql-migration-readiness.md` 执行 Task 4：Documentation and Status Closeout。

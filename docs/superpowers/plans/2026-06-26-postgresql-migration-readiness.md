@@ -375,7 +375,7 @@ git commit -m "Add runtime persistence migration"
 - Modify: `backend/src/customer_agent/observability/store.py`
 - Modify: `backend/tests/test_health.py`
 
-- [ ] **Step 1: Add regression expectation**
+- [x] **Step 1: Add regression expectation**
 
 Append to `backend/tests/test_health.py`:
 
@@ -395,7 +395,7 @@ async def request_health() -> httpx.Response:
         return await client.get("/api/health")
 ```
 
-- [ ] **Step 2: Move schema bootstrap to an explicit function**
+- [x] **Step 2: Move schema bootstrap to an explicit function**
 
 In `backend/src/customer_agent/core/database.py`, keep `initialize_database()` for tests and local SQLite fallback, but add:
 
@@ -405,7 +405,7 @@ def initialize_local_database_if_needed() -> None:
         initialize_database()
 ```
 
-- [ ] **Step 3: Replace import-time bootstrap calls**
+- [x] **Step 3: Replace import-time bootstrap calls**
 
 In `backend/src/customer_agent/approval/service.py`, replace:
 
@@ -433,7 +433,7 @@ with:
 observability_store = ObservabilityStore()
 ```
 
-- [ ] **Step 4: Add app startup bootstrap only for local SQLite**
+- [x] **Step 4: Add app startup bootstrap only for local SQLite**
 
 In the FastAPI app creation path, call `initialize_local_database_if_needed()` during startup or app factory initialization. If the project keeps all routers in `backend/src/customer_agent/main.py`, use:
 
@@ -448,7 +448,7 @@ def create_app() -> FastAPI:
     return app
 ```
 
-- [ ] **Step 5: Run backend tests**
+- [x] **Step 5: Run backend tests**
 
 Run:
 
@@ -461,7 +461,7 @@ Pop-Location
 
 Expected: all backend tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add backend/src/customer_agent/core/database.py backend/src/customer_agent/approval/service.py backend/src/customer_agent/observability/store.py backend/src/customer_agent/main.py backend/tests/test_health.py
