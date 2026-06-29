@@ -40,6 +40,8 @@ def test_alembic_upgrade_creates_runtime_tables() -> None:
         assert {
             "approval_requests",
             "controlled_execution_keys",
+            "refund_requests",
+            "refund_records",
             "audit_events",
             "metric_events",
         }.issubset(tables)

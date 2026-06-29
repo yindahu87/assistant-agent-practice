@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -35,12 +35,59 @@ class ControlledExecutionKeyRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     idempotency_key: Mapped[str] = mapped_column(String(180), unique=True, index=True)
     approval_id: Mapped[str] = mapped_column(String(80), index=True)
+    refund_request_id: Mapped[str | None] = mapped_column(String(80), index=True, nullable=True)
     tool_name: Mapped[str] = mapped_column(String(120))
     trace_id: Mapped[str] = mapped_column(String(80), index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
     )
+
+
+class RefundRecordRow(Base):
+    __tablename__ = "refund_records"
+
+    refund_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    refund_status: Mapped[str] = mapped_column(String(80), index=True)
+    order_id: Mapped[str] = mapped_column(String(120), index=True)
+    amount: Mapped[Numeric] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(12), default="CNY")
+    conversation_id: Mapped[str] = mapped_column(String(80), index=True)
+    trace_id: Mapped[str] = mapped_column(String(80), index=True)
+    refund_request_id: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
+    approval_id: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(180), unique=True, nullable=True)
+    tool_name: Mapped[str] = mapped_column(String(120))
+    provider_refund_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RefundRequestRow(Base):
+    __tablename__ = "refund_requests"
+
+    refund_request_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    refund_status: Mapped[str] = mapped_column(String(80), index=True)
+    order_id: Mapped[str] = mapped_column(String(120), index=True)
+    amount: Mapped[Numeric] = mapped_column(Numeric(12, 2))
+    currency: Mapped[str] = mapped_column(String(12), default="CNY")
+    conversation_id: Mapped[str] = mapped_column(String(80), index=True)
+    trace_id: Mapped[str] = mapped_column(String(80), index=True)
+    approval_id: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
+    confirmation_hash: Mapped[str] = mapped_column(String(120))
+    policy_basis_json: Mapped[str] = mapped_column(Text)
+    idempotency_key: Mapped[str | None] = mapped_column(String(180), unique=True, nullable=True)
+    refund_record_id: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AuditEventRecord(Base):

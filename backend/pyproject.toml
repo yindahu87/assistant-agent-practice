@@ -9,6 +9,7 @@ dependencies = [
   "pydantic-settings>=2.7,<3.0",
   "SQLAlchemy>=2.0,<3.0",
   "alembic>=1.14,<2.0",
+  "psycopg[binary]>=3.2,<4.0",
   "httpx>=0.28,<1.0"
 ]
 
@@ -19,6 +20,9 @@ dev = ["pytest>=8.3,<9.0", "ruff>=0.8,<1.0"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+  "postgres_integration: opt-in tests that require CUSTOMER_AGENT_POSTGRES_INTEGRATION_URL and a running PostgreSQL service"
+]
 
 [tool.ruff]
 line-length = 100

@@ -39,3 +39,14 @@ def test_create_app_initializes_local_database_at_startup(monkeypatch) -> None:
     create_app()
 
     assert calls == ["called"]
+
+
+def test_create_app_checks_database_schema_readiness(monkeypatch) -> None:
+    calls: list[str] = []
+
+    monkeypatch.setattr("customer_agent.main.initialize_local_database_if_needed", lambda: None)
+    monkeypatch.setattr("customer_agent.main.ensure_database_schema_ready", lambda: calls.append("called"))
+
+    create_app()
+
+    assert calls == ["called"]

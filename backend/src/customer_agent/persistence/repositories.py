@@ -7,13 +7,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from customer_agent.approval.schemas import ApprovalRequest
+from customer_agent.domain.enums import RefundStatus
 from customer_agent.observability.schemas import ObservabilityAuditEvent
 from customer_agent.persistence.models import (
     ApprovalRequestRecord,
     AuditEventRecord,
     ControlledExecutionKeyRecord,
     MetricEventRecord,
+    RefundRecordRow,
+    RefundRequestRow,
 )
+from customer_agent.refunds.schemas import RefundRecord, RefundRecordCreate, RefundRequest, RefundRequestCreate
 
 SessionFactory = sessionmaker[Session] | Callable[[], Session]
 
@@ -87,12 +91,14 @@ class ExecutionRepository:
         approval_id: str,
         tool_name: str,
         trace_id: str,
+        refund_request_id: str | None = None,
     ) -> bool:
         with self._session_factory() as session:
             session.add(
                 ControlledExecutionKeyRecord(
                     idempotency_key=idempotency_key,
                     approval_id=approval_id,
+                    refund_request_id=refund_request_id,
                     tool_name=tool_name,
                     trace_id=trace_id,
                 )
@@ -108,6 +114,190 @@ class ExecutionRepository:
         with self._session_factory() as session:
             session.query(ControlledExecutionKeyRecord).delete()
             session.commit()
+
+
+def _ensure_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
+class RefundRepository:
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    def save(self, refund: RefundRecordCreate) -> RefundRecord:
+        with self._session_factory() as session:
+            record = RefundRecordRow(
+                refund_id=refund.refund_id,
+                refund_status=refund.refund_status.value,
+                order_id=refund.order_id,
+                amount=refund.amount,
+                currency=refund.currency,
+                conversation_id=refund.conversation_id,
+                trace_id=refund.trace_id,
+                refund_request_id=refund.refund_request_id,
+                approval_id=refund.approval_id,
+                idempotency_key=refund.idempotency_key,
+                tool_name=refund.tool_name,
+                provider_refund_id=refund.provider_refund_id,
+                failure_reason=refund.failure_reason,
+                created_at=refund.created_at,
+                updated_at=refund.updated_at,
+                executed_at=refund.executed_at,
+                failed_at=refund.failed_at,
+            )
+            session.merge(record)
+            session.commit()
+        return RefundRecord(**refund.model_dump())
+
+    def get(self, refund_id: str) -> RefundRecord | None:
+        with self._session_factory() as session:
+            record = session.get(RefundRecordRow, refund_id)
+            return self._to_schema(record) if record is not None else None
+
+    def get_by_approval_id(self, approval_id: str) -> RefundRecord | None:
+        with self._session_factory() as session:
+            record = session.scalar(
+                select(RefundRecordRow).where(RefundRecordRow.approval_id == approval_id)
+            )
+            return self._to_schema(record) if record is not None else None
+
+    def clear(self) -> None:
+        with self._session_factory() as session:
+            session.query(RefundRecordRow).delete()
+            session.commit()
+
+    def _to_schema(self, record: RefundRecordRow) -> RefundRecord:
+        return RefundRecord(
+            refund_id=record.refund_id,
+            refund_status=record.refund_status,
+            order_id=record.order_id,
+            amount=record.amount,
+            currency=record.currency,
+            conversation_id=record.conversation_id,
+            trace_id=record.trace_id,
+            refund_request_id=record.refund_request_id,
+            approval_id=record.approval_id,
+            idempotency_key=record.idempotency_key,
+            tool_name=record.tool_name,
+            provider_refund_id=record.provider_refund_id,
+            failure_reason=record.failure_reason,
+            created_at=_ensure_utc(record.created_at),
+            updated_at=_ensure_utc(record.updated_at),
+            executed_at=_ensure_utc(record.executed_at),
+            failed_at=_ensure_utc(record.failed_at),
+        )
+
+    def get_by_request_id(self, refund_request_id: str) -> RefundRecord | None:
+        with self._session_factory() as session:
+            record = session.scalar(
+                select(RefundRecordRow).where(RefundRecordRow.refund_request_id == refund_request_id)
+            )
+            return self._to_schema(record) if record is not None else None
+
+
+class RefundRequestRepository:
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    def save(self, refund_request: RefundRequestCreate | RefundRequest) -> RefundRequest:
+        with self._session_factory() as session:
+            record = RefundRequestRow(
+                refund_request_id=refund_request.refund_request_id,
+                refund_status=refund_request.refund_status.value,
+                order_id=refund_request.order_id,
+                amount=refund_request.amount,
+                currency=refund_request.currency,
+                conversation_id=refund_request.conversation_id,
+                trace_id=refund_request.trace_id,
+                approval_id=refund_request.approval_id,
+                confirmation_hash=refund_request.confirmation_hash,
+                policy_basis_json=json.dumps(refund_request.policy_basis, ensure_ascii=False),
+                idempotency_key=refund_request.idempotency_key,
+                refund_record_id=refund_request.refund_record_id,
+                failure_reason=refund_request.failure_reason,
+                created_at=refund_request.created_at,
+                updated_at=refund_request.updated_at,
+                expires_at=refund_request.expires_at,
+                executed_at=refund_request.executed_at,
+                failed_at=refund_request.failed_at,
+                canceled_at=refund_request.canceled_at,
+            )
+            session.merge(record)
+            session.commit()
+        return RefundRequest(**refund_request.model_dump())
+
+    def get(self, refund_request_id: str) -> RefundRequest | None:
+        with self._session_factory() as session:
+            record = session.get(RefundRequestRow, refund_request_id)
+            return self._to_schema(record) if record is not None else None
+
+    def get_by_approval_id(self, approval_id: str) -> RefundRequest | None:
+        with self._session_factory() as session:
+            record = session.scalar(
+                select(RefundRequestRow).where(RefundRequestRow.approval_id == approval_id)
+            )
+            return self._to_schema(record) if record is not None else None
+
+    def update_status(
+        self,
+        refund_request_id: str,
+        refund_status: RefundStatus,
+        *,
+        idempotency_key: str | None = None,
+        refund_record_id: str | None = None,
+        failure_reason: str | None = None,
+        executed_at: datetime | None = None,
+        failed_at: datetime | None = None,
+        canceled_at: datetime | None = None,
+    ) -> RefundRequest | None:
+        current = self.get(refund_request_id)
+        if current is None:
+            return None
+        updated = current.model_copy(
+            update={
+                "refund_status": refund_status,
+                "idempotency_key": idempotency_key if idempotency_key is not None else current.idempotency_key,
+                "refund_record_id": refund_record_id if refund_record_id is not None else current.refund_record_id,
+                "failure_reason": failure_reason if failure_reason is not None else current.failure_reason,
+                "executed_at": executed_at if executed_at is not None else current.executed_at,
+                "failed_at": failed_at if failed_at is not None else current.failed_at,
+                "canceled_at": canceled_at if canceled_at is not None else current.canceled_at,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        return self.save(updated)
+
+    def clear(self) -> None:
+        with self._session_factory() as session:
+            session.query(RefundRequestRow).delete()
+            session.commit()
+
+    def _to_schema(self, record: RefundRequestRow) -> RefundRequest:
+        return RefundRequest(
+            refund_request_id=record.refund_request_id,
+            refund_status=record.refund_status,
+            order_id=record.order_id,
+            amount=record.amount,
+            currency=record.currency,
+            conversation_id=record.conversation_id,
+            trace_id=record.trace_id,
+            approval_id=record.approval_id,
+            confirmation_hash=record.confirmation_hash,
+            policy_basis=json.loads(record.policy_basis_json),
+            idempotency_key=record.idempotency_key,
+            refund_record_id=record.refund_record_id,
+            failure_reason=record.failure_reason,
+            created_at=_ensure_utc(record.created_at),
+            updated_at=_ensure_utc(record.updated_at),
+            expires_at=_ensure_utc(record.expires_at),
+            executed_at=_ensure_utc(record.executed_at),
+            failed_at=_ensure_utc(record.failed_at),
+            canceled_at=_ensure_utc(record.canceled_at),
+        )
 
 
 class ObservabilityRepository:

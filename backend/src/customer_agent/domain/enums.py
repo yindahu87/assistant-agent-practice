@@ -26,6 +26,20 @@ class ApprovalStatus(StrEnum):
     APPROVAL_SCOPE_MISMATCH = "approval_scope_mismatch"
 
 
+class RefundStatus(StrEnum):
+    WAITING_USER_CONFIRMATION = "waiting_user_confirmation"
+    WAITING_APPROVAL = "waiting_approval"
+    READY_TO_EXECUTE = "ready_to_execute"
+    APPROVAL_PENDING = "approval_pending"
+    APPROVAL_REJECTED = "approval_rejected"
+    EXECUTING = "executing"
+    SUCCEEDED = "succeeded"
+    BLOCKED = "blocked"
+    FAILED = "failed"
+    CANCELED = "canceled"
+    EXPIRED = "expired"
+
+
 class MemorySourceType(StrEnum):
     USER_INPUT = "user_input"
     TOOL_RESULT = "tool_result"

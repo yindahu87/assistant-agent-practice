@@ -5,6 +5,7 @@ from customer_agent.approval.schemas import ApprovalDecisionCreate, ApprovalRequ
 from customer_agent.approval.service import approval_service
 from customer_agent.domain.enums import ApprovalStatus
 from customer_agent.observability.store import observability_store
+from customer_agent.refunds.service import refund_service
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 
@@ -22,6 +23,7 @@ def approve_approval(approval_id: str, payload: ApprovalDecisionCreate) -> Appro
     approval = approval_service.approve(approval_id, payload)
     if approval is None:
         raise HTTPException(status_code=404, detail="approval_not_found")
+    refund_service.mark_approval_ready(approval_id)
     observability_store.record_approval_decision(approval)
     return approval
 
@@ -31,6 +33,7 @@ def reject_approval(approval_id: str, payload: ApprovalDecisionCreate) -> Approv
     approval = approval_service.reject(approval_id, payload)
     if approval is None:
         raise HTTPException(status_code=404, detail="approval_not_found")
+    refund_service.mark_approval_rejected(approval_id)
     observability_store.record_approval_decision(approval)
     return approval
 
@@ -41,6 +44,11 @@ def execute_approved_action(approval_id: str) -> ControlledToolExecutionResponse
         raise HTTPException(status_code=404, detail="approval_not_found")
     if approval.approval_status != ApprovalStatus.APPROVAL_APPROVED:
         raise HTTPException(status_code=409, detail="approval_not_approved")
-    execution = approval_execution_service.execute(approval)
+    refund_request = refund_service.get_request_by_approval_id(approval_id)
+    execution = (
+        refund_service.execute_request(refund_request.refund_request_id)
+        if refund_request is not None
+        else approval_execution_service.execute(approval)
+    )
     observability_store.record_execution(approval.conversation_id, execution)
     return execution

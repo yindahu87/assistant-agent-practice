@@ -209,6 +209,7 @@ async def test_approved_refund_can_continue_to_controlled_execution_once() -> No
             },
         )
         approval_id = message_response.json()["approval_id"]
+        refund_request_id = message_response.json()["refund_request"]["refund_request_id"]
         blocked_response = await client.post(f"/api/approvals/{approval_id}/execute")
         await client.post(
             f"/api/approvals/{approval_id}/approve",
@@ -225,7 +226,8 @@ async def test_approved_refund_can_continue_to_controlled_execution_once() -> No
     assert executed["status"] == "success"
     assert executed["tool_name"] == "execute_refund"
     assert executed["approval_id"] == approval_id
-    assert executed["idempotency_key"] == f"execute_refund:{approval_id}"
+    assert executed["idempotency_key"] == f"execute_refund:{refund_request_id}"
+    assert executed["result"]["refund_request_id"] == refund_request_id
     assert executed["result"]["refund_id"].startswith("refund_")
     assert executed["result"]["order_id"] == "ORD-20260623-0917"
     assert executed["result"]["amount"] == 1269

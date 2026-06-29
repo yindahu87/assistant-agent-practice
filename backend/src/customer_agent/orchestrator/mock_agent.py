@@ -1,9 +1,10 @@
 import re
+from decimal import Decimal
 from typing import Any
 
 from customer_agent.approval.schemas import ApprovalRequestCreate
 from customer_agent.approval.service import approval_service
-from customer_agent.domain.enums import Intent
+from customer_agent.domain.enums import Intent, RefundStatus
 from customer_agent.guardrails.input import evaluate_input_guardrail
 from customer_agent.guardrails.output import evaluate_output_guardrail
 from customer_agent.orchestrator.schemas import (
@@ -14,6 +15,8 @@ from customer_agent.orchestrator.schemas import (
     TraceStep,
 )
 from customer_agent.domain.ids import new_id
+from customer_agent.refunds.schemas import RefundRequestSummary
+from customer_agent.refunds.service import refund_service
 from customer_agent.tool_runtime.runtime import ToolRuntime
 from customer_agent.tool_runtime.schemas import ToolCallRequest
 from customer_agent.tools.read_tools import build_read_tool_registry
@@ -173,6 +176,17 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
     approval_status = "approval_pending" if requires_approval else "approval_not_required"
     audit_action = "approval.created" if requires_approval else "tool.ready"
     approval_id = None
+    refund_request_summary = None
+    created_refund_request = None
+    if intent == "refund_request" and order_id is not None and amount is not None:
+        created_refund_request = refund_service.create_request(
+            order_id=order_id,
+            amount=Decimal(str(amount)),
+            conversation_id=request.conversation_id,
+            trace_id=trace_id,
+            refund_status=RefundStatus.WAITING_APPROVAL if requires_approval else RefundStatus.WAITING_USER_CONFIRMATION,
+            policy_basis=[str(policy_citation)],
+        )
     if requires_approval:
         approval_request = approval_service.create(
             ApprovalRequestCreate(
@@ -188,6 +202,26 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
             )
         )
         approval_id = approval_request.approval_id
+        if created_refund_request is not None:
+            created_refund_request = refund_service.attach_approval(
+                created_refund_request.refund_request_id,
+                approval_id,
+            )
+    if created_refund_request is not None:
+        refund_request_summary = RefundRequestSummary(
+            refund_request_id=created_refund_request.refund_request_id,
+            refund_status=created_refund_request.refund_status,
+            order_id=created_refund_request.order_id,
+            amount=created_refund_request.amount,
+            currency=created_refund_request.currency,
+            expires_at=created_refund_request.expires_at,
+            confirmation_hash=(
+                created_refund_request.confirmation_hash
+                if created_refund_request.refund_status == RefundStatus.WAITING_USER_CONFIRMATION
+                else None
+            ),
+            policy_basis=created_refund_request.policy_basis,
+        )
 
     if requires_approval:
         reply = (
@@ -261,6 +295,7 @@ def simulate_agent_message(request: AgentMessageRequest) -> AgentMessageResponse
         requires_approval=requires_approval,
         approval_status=approval_status,
         approval_id=approval_id,
+        refund_request=refund_request_summary,
         tool_status=tool_status,
         audit_event=AuditEventSummary(action=audit_action, actor="agent", detail=f"intent={intent}; risk={risk}", resource_type="order", resource_id=order_id),
         audit_events=audit_events,

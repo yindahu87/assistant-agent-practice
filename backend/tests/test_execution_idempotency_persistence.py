@@ -1,3 +1,6 @@
+from pathlib import Path
+from uuid import uuid4
+
 from customer_agent.approval.execution import ApprovalExecutionService
 from customer_agent.approval.schemas import ApprovalRequest
 from customer_agent.core.database import (
@@ -6,13 +9,20 @@ from customer_agent.core.database import (
     initialize_database,
 )
 from customer_agent.domain.enums import ApprovalStatus
-from customer_agent.persistence.repositories import ExecutionRepository
+from customer_agent.persistence.repositories import ExecutionRepository, RefundRepository
 
 
-def make_execution_service(tmp_path) -> ApprovalExecutionService:
-    engine = create_engine_for_url(f"sqlite:///{tmp_path / 'agent.db'}")
+def make_execution_service(database_path: Path):
+    engine = create_engine_for_url(f"sqlite:///{database_path}")
     initialize_database(engine)
-    return ApprovalExecutionService(ExecutionRepository(create_session_factory(engine)))
+    session_factory = create_session_factory(engine)
+    return (
+        ApprovalExecutionService(
+            ExecutionRepository(session_factory),
+            RefundRepository(session_factory),
+        ),
+        engine,
+    )
 
 
 def approved_request() -> ApprovalRequest:
@@ -31,9 +41,20 @@ def approved_request() -> ApprovalRequest:
     )
 
 
-def test_idempotency_key_survives_service_recreation(tmp_path) -> None:
-    first = make_execution_service(tmp_path).execute(approved_request())
-    second = make_execution_service(tmp_path).execute(approved_request())
+def test_idempotency_key_survives_service_recreation() -> None:
+    database_path = Path(".pytest-execution") / f"{uuid4().hex}.db"
+    database_path.parent.mkdir(exist_ok=True)
+    service, engine = make_execution_service(database_path)
+    try:
+        first = service.execute(approved_request())
+        recreated_service, recreated_engine = make_execution_service(database_path)
+        try:
+            second = recreated_service.execute(approved_request())
+        finally:
+            recreated_engine.dispose()
+    finally:
+        engine.dispose()
+        database_path.unlink(missing_ok=True)
 
     assert first.status == "success"
     assert second.status == "blocked"

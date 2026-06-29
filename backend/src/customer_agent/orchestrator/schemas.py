@@ -3,6 +3,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from customer_agent.guardrails.schemas import InputGuardrailResult, OutputGuardrailResult
+from customer_agent.refunds.schemas import RefundRequestSummary
 
 
 class AgentMessageRequest(BaseModel):
@@ -47,6 +48,7 @@ class AgentMessageResponse(BaseModel):
     requires_approval: bool
     approval_status: str
     approval_id: str | None = None
+    refund_request: RefundRequestSummary | None = None
     tool_status: Literal["ready_to_execute", "blocked", "read_only"]
     audit_event: AuditEventSummary
     audit_events: list[AuditEventSummary] = Field(default_factory=list)
