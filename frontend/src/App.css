@@ -552,6 +552,57 @@ button {
   background: #f8fbff;
 }
 
+.refund-confirmation {
+  border-color: #bfd8cf;
+  background: #f7fcf9;
+}
+
+.refund-confirmation .section-heading strong {
+  color: #126a42;
+  overflow-wrap: anywhere;
+}
+
+.refund-facts div {
+  grid-template-columns: 82px minmax(0, 1fr);
+}
+
+.refund-facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.refund-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.refund-actions button {
+  min-height: 38px;
+  color: #ffffff;
+  border: 0;
+  border-radius: 8px;
+  background: #126a42;
+  font-weight: 900;
+}
+
+.refund-actions button.secondary {
+  color: #263246;
+  background: #e8eef4;
+  border: 1px solid #cbd6e2;
+}
+
+.refund-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
+.refund-actions span {
+  color: #667287;
+  font-size: 12px;
+}
+
 .approval-id-row {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);

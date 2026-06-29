@@ -1,7 +1,8 @@
 from customer_agent.cases.schemas import CaseMessage, CaseQueueResponse, CaseSnapshotResponse, CaseSummary
+from customer_agent.approval.service import approval_service
 from customer_agent.observability.store import observability_store
 from customer_agent.orchestrator.mock_agent import simulate_agent_message
-from customer_agent.orchestrator.schemas import AgentMessageRequest
+from customer_agent.orchestrator.schemas import AgentMessageRequest, AgentMessageResponse
 
 _CASES = [
     CaseSummary(
@@ -55,6 +56,8 @@ _CASES = [
 ]
 
 
+_CASE_STATES: dict[str, tuple[list[CaseMessage], AgentMessageResponse]] = {}
+
 def list_cases() -> CaseQueueResponse:
     return CaseQueueResponse(cases=_CASES)
 
@@ -69,24 +72,75 @@ def build_customer_message(item: CaseSummary) -> str:
     return f"我这个订单有问题，想退款。订单号是 {item.order_id}。"
 
 
+def _case_status_text(last_turn: AgentMessageResponse) -> str:
+    return f"intent={last_turn.intent} \u8def risk={last_turn.risk} \u8def tool_status={last_turn.tool_status}"
+
+
+def _messages_for_turn(case_id: str, user_message: str, last_turn: AgentMessageResponse) -> list[CaseMessage]:
+    return [
+        CaseMessage(id=f"{case_id}-m1", role="\u5ba2\u6237", text=user_message),
+        CaseMessage(id=f"{case_id}-m2", role="Agent", text=last_turn.reply),
+        CaseMessage(id=f"{case_id}-m3", role="\u7cfb\u7edf", text=_case_status_text(last_turn)),
+    ]
+
+
+def _refresh_approval_status(last_turn: AgentMessageResponse) -> AgentMessageResponse:
+    if not last_turn.approval_id:
+        return last_turn
+    approval = approval_service.get(last_turn.approval_id)
+    if approval is None:
+        return last_turn
+    approval_status = (
+        approval.approval_status.value
+        if hasattr(approval.approval_status, "value")
+        else str(approval.approval_status)
+    )
+    tool_status = "ready_to_execute" if approval_status == "approval_approved" else last_turn.tool_status
+    return last_turn.model_copy(update={"approval_status": approval_status, "tool_status": tool_status})
+
+
+def _snapshot_from_state(item: CaseSummary, state: tuple[list[CaseMessage], AgentMessageResponse]) -> CaseSnapshotResponse:
+    messages, last_turn = state
+    refreshed_turn = _refresh_approval_status(last_turn)
+    if refreshed_turn is not last_turn:
+        messages = [
+            *messages[:-1],
+            CaseMessage(id=messages[-1].id, role=messages[-1].role, text=_case_status_text(refreshed_turn)),
+        ]
+        _CASE_STATES[item.case_id] = (messages, refreshed_turn)
+    return CaseSnapshotResponse(
+        case=item,
+        messages=messages,
+        last_turn=refreshed_turn,
+        observability=observability_store.snapshot(item.case_id),
+    )
+
+
+def record_case_agent_turn(conversation_id: str, user_message: str, response: AgentMessageResponse) -> None:
+    item = get_case(conversation_id)
+    if item is None:
+        return
+    messages, _last_turn = _CASE_STATES.get(conversation_id, ([], response))
+    next_index = len(messages) + 1
+    next_messages = [
+        *messages,
+        CaseMessage(id=f"{conversation_id}-m{next_index}", role="\u5ba2\u6237", text=user_message),
+        CaseMessage(id=f"{conversation_id}-m{next_index + 1}", role="Agent", text=response.reply),
+        CaseMessage(id=f"{conversation_id}-m{next_index + 2}", role="\u7cfb\u7edf", text=_case_status_text(response)),
+    ]
+    _CASE_STATES[conversation_id] = (next_messages, response)
+
+
 def build_case_snapshot(item: CaseSummary) -> CaseSnapshotResponse:
+    state = _CASE_STATES.get(item.case_id)
+    if state is not None:
+        return _snapshot_from_state(item, state)
+
     customer_text = build_customer_message(item)
     last_turn = simulate_agent_message(
         AgentMessageRequest(conversation_id=item.case_id, message=customer_text)
     )
     observability_store.record_agent_response(last_turn)
-    messages = [
-        CaseMessage(id=f"{item.case_id}-m1", role="客户", text=customer_text),
-        CaseMessage(id=f"{item.case_id}-m2", role="Agent", text=last_turn.reply),
-        CaseMessage(
-            id=f"{item.case_id}-m3",
-            role="系统",
-            text=f"intent={last_turn.intent} · risk={last_turn.risk} · tool_status={last_turn.tool_status}",
-        ),
-    ]
-    return CaseSnapshotResponse(
-        case=item,
-        messages=messages,
-        last_turn=last_turn,
-        observability=observability_store.snapshot(item.case_id),
-    )
+    messages = _messages_for_turn(item.case_id, customer_text, last_turn)
+    _CASE_STATES[item.case_id] = (messages, last_turn)
+    return _snapshot_from_state(item, _CASE_STATES[item.case_id])

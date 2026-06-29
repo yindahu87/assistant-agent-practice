@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
-import { AgentMessageResponse, InputGuardrailResponse, OutputGuardrailResponse, CaseSnapshotResponse, CaseSummaryResponse, ConversationObservabilityResponse, ControlledExecutionResponse, decideApproval, executeApprovedAction, getCaseSnapshot, getCases, getConversationObservability, postAgentMessage } from "./api/client";
+import { AgentMessageResponse, InputGuardrailResponse, OutputGuardrailResponse, CaseSnapshotResponse, CaseSummaryResponse, ConversationObservabilityResponse, ControlledExecutionResponse, RefundConfirmationResponse, RefundStatusResponse, confirmRefundRequest, decideApproval, executeApprovedAction, getCaseSnapshot, getCases, getConversationObservability, getRefundStatus, postAgentMessage } from "./api/client";
 import { CaseType, Intent, RiskLevel, cases, getMockOrderEvidence } from "./mockData";
 
 import "./App.css";
@@ -39,6 +39,41 @@ type ApprovalDecisionRecord = {
   comment: string;
   decidedAt: string;
 };
+
+type RefundPanelState = {
+  refundRequestId: string;
+  conversationId: string;
+  confirmationHash: string | null;
+  status: {
+    refund_request_id: string;
+    refund_status: string;
+    order_id: string;
+    amount: number;
+    currency: string;
+    expires_at: string | null;
+    approval_id: string | null;
+    approval_status: string;
+    refund_record_id: string | null;
+    idempotency_key: string | null;
+    failure_reason: string | null;
+    executed_at: string | null;
+  };
+  confirmResult: RefundConfirmationResponse | null;
+  lastError: string | null;
+};
+
+type RefundRestoreError = {
+  refundRequestId: string;
+  message: string;
+};
+
+type ActiveRefundWriteStorage = Pick<Storage, "setItem" | "removeItem">;
+type ActiveRefundReadStorage = Pick<Storage, "getItem">;
+type SelectedCaseWriteStorage = Pick<Storage, "setItem" | "removeItem">;
+type SelectedCaseReadStorage = Pick<Storage, "getItem">;
+
+const refundStorageKey = "customer_agent.active_refund_request_id";
+const selectedCaseStorageKey = "customer_agent.selected_case_id";
 
 const baseAuditEvents = [
   ["audit_10291", "input_guard.passed", "system", "pii_masked=true"],
@@ -244,6 +279,102 @@ function buildDashboardMetrics(snapshot: ConversationObservabilityResponse | nul
   ]);
 }
 
+export function buildRefundPanelStateFromAgentResponse(response: AgentMessageResponse): RefundPanelState | null {
+  if (!response.refund_request) return null;
+  return {
+    refundRequestId: response.refund_request.refund_request_id,
+    conversationId: response.conversation_id,
+    confirmationHash: response.refund_request.confirmation_hash ?? null,
+    status: {
+      refund_request_id: response.refund_request.refund_request_id,
+      refund_status: response.refund_request.refund_status,
+      order_id: response.refund_request.order_id,
+      amount: response.refund_request.amount,
+      currency: response.refund_request.currency,
+      expires_at: response.refund_request.expires_at,
+      approval_id: response.approval_id,
+      approval_status: response.approval_status,
+      refund_record_id: null,
+      idempotency_key: null,
+      failure_reason: null,
+      executed_at: null
+    },
+    confirmResult: null,
+    lastError: null
+  };
+}
+
+function buildRefundPanelStateFromStatus(
+  status: RefundStatusResponse,
+  current: RefundPanelState | null = null
+): RefundPanelState {
+  const refundRequestId = status.refund_request_id ?? current?.refundRequestId ?? status.refund_id ?? "";
+  return {
+    refundRequestId,
+    conversationId: status.conversation_id,
+    confirmationHash: status.confirmation_hash ?? null,
+    status: {
+      refund_request_id: refundRequestId,
+      refund_status: status.refund_status,
+      order_id: status.order_id,
+      amount: status.amount,
+      currency: status.currency,
+      expires_at: status.expires_at ?? null,
+      approval_id: status.approval_id ?? null,
+      approval_status: status.approval_status,
+      refund_record_id: status.refund_record_id ?? null,
+      idempotency_key: status.idempotency_key ?? null,
+      failure_reason: status.failure_reason ?? null,
+      executed_at: status.executed_at ?? null
+    },
+    confirmResult: current?.confirmResult ?? null,
+    lastError: null
+  };
+}
+
+export function buildRefundPanelStateFromCaseSnapshot(
+  snapshot: CaseSnapshotResponse,
+  current: RefundPanelState | null,
+  allowSnapshotRefund = true
+): RefundPanelState | null {
+  if (!allowSnapshotRefund) return current;
+  return buildRefundPanelStateFromAgentResponse(snapshot.last_turn) ?? current;
+}
+
+export function persistActiveRefundRequestId(refundRequestId: string | null, storage?: ActiveRefundWriteStorage) {
+  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!target) return;
+  if (!refundRequestId) {
+    target.removeItem(refundStorageKey);
+    return;
+  }
+  target.setItem(refundStorageKey, refundRequestId);
+}
+
+function loadActiveRefundRequestId(storage?: ActiveRefundReadStorage): string | null {
+  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!target) return null;
+  const value = target.getItem(refundStorageKey);
+  return value && value.trim() ? value : null;
+}
+
+export function persistSelectedCaseId(caseId: string | null, storage?: SelectedCaseWriteStorage) {
+  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!target) return;
+  if (!caseId) {
+    target.removeItem(selectedCaseStorageKey);
+    return;
+  }
+  target.setItem(selectedCaseStorageKey, caseId);
+}
+
+export function loadSelectedCaseId(storage?: SelectedCaseReadStorage): string | null {
+  const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!target) return null;
+  const value = target.getItem(selectedCaseStorageKey);
+  return value && value.trim() ? value : null;
+}
+
 export function simulateAgentTurn(input: string): AgentTurn {
   const normalized = input.trim();
   const inputGuardrail = evaluateInputGuardrail(normalized);
@@ -355,10 +486,56 @@ export function buildCaseSnapshot(caseId: string) {
   return { selectedCase, messages, lastTurn };
 }
 
+const emptyCase: CaseType = {
+  id: "",
+  customer: "等待客户",
+  memberLevel: "待识别",
+  intent: "unknown",
+  status: "等待咨询",
+  risk: cases[0].risk,
+  amount: 0,
+  orderId: "待识别",
+  paidAt: "待查询",
+  logistics: "待查询",
+  summary: "等待用户输入真实问题，或从左侧队列选择一个会话。",
+  route: "未路由",
+  decision: "等待输入后再进行意图识别、护栏检查和工具调用。",
+  tags: []
+};
+
+function buildIdleAgentTurn(): AgentTurn {
+  return {
+    intent: "unknown",
+    risk: cases[0].risk,
+    amount: null,
+    requiresApproval: false,
+    toolStatus: "read_only",
+    approvalId: null,
+    approvalStatus: "idle",
+    reply: "等待用户输入真实问题，尚未查询订单或执行任何工具。",
+    auditAction: "conversation.idle",
+    traceId: "trace_local",
+    source: "fallback",
+    orderId: null,
+    toolResults: {},
+    toolCalls: [],
+    inputGuardrail: defaultInputGuardrail(),
+    outputGuardrail: defaultOutputGuardrail(),
+    traceSteps: [
+      ["Input Guardrail", "idle", "等待用户输入后再执行输入护栏"],
+      ["Intent Classify", "idle", "等待用户输入后再识别意图"],
+      ["Tool Runtime", "read_only", "尚未调用任何工具"]
+    ]
+  };
+}
+
 export function App() {
-  const initialSnapshot = buildCaseSnapshot(cases[0].id);
-  const [caseQueue, setCaseQueue] = useState<CaseType[]>(cases);
-  const [selectedCaseId, setSelectedCaseId] = useState(initialSnapshot.selectedCase.id);
+  const restoredCaseId = loadSelectedCaseId();
+  const initialSnapshot = restoredCaseId
+    ? buildCaseSnapshot(restoredCaseId)
+    : { selectedCase: emptyCase, messages: [], lastTurn: buildIdleAgentTurn() };
+  const [caseQueue, setCaseQueue] = useState<CaseType[]>(restoredCaseId ? cases : []);
+  const [selectedCaseId, setSelectedCaseId] = useState<string | null>(restoredCaseId);
   const [messages, setMessages] = useState<Message[]>(initialSnapshot.messages);
   const [question, setQuestion] = useState("");
   const [lastTurn, setLastTurn] = useState<AgentTurn>(initialSnapshot.lastTurn);
@@ -368,10 +545,18 @@ export function App() {
   const [approverId, setApproverId] = useState("supervisor_1");
   const [approvalComment, setApprovalComment] = useState("证据完整，同意继续处理");
   const [approvalDecisionRecord, setApprovalDecisionRecord] = useState<ApprovalDecisionRecord | null>(null);
+  const [refundPanel, setRefundPanel] = useState<RefundPanelState | null>(null);
+  const [refundRestoreError, setRefundRestoreError] = useState<RefundRestoreError | null>(null);
+  const [isConfirmingRefund, setIsConfirmingRefund] = useState(false);
 
   const selectedCase = useMemo(
-    () => caseQueue.find((item) => item.id === selectedCaseId) ?? caseQueue[0] ?? cases[0],
-    [caseQueue, selectedCaseId]
+    () => {
+      if (!selectedCaseId) return emptyCase;
+      return caseQueue.find((item) => item.id === selectedCaseId)
+        ?? cases.find((item) => item.id === selectedCaseId)
+        ?? initialSnapshot.selectedCase;
+    },
+    [caseQueue, initialSnapshot.selectedCase, selectedCaseId]
   );
 
   const canAutoRefund = lastTurn.toolStatus === "ready_to_execute" && lastTurn.risk !== "高";
@@ -403,14 +588,33 @@ export function App() {
       : lastTurn.requiresApproval
         ? "建议主管基于订单、支付、物流和政策证据判断是否允许继续执行。"
         : "当前不需要人工审批；如命中高风险信号才生成审批单。";
+  const canConfirmRefund = Boolean(
+    refundPanel?.confirmationHash
+      && refundPanel.status.refund_status === "waiting_user_confirmation"
+      && !isConfirmingRefund
+  );
+  const refundConfirmationMessage = refundPanel?.confirmResult
+    ? refundPanel.confirmResult.execution_status === "success"
+      ? "确认已提交，退款执行成功。"
+      : `确认已提交，执行被后端阻断：${refundPanel.confirmResult.block_reason ?? "unknown"}`
+    : refundRestoreError
+      ? refundRestoreError.message
+    : refundPanel?.lastError
+      ? refundPanel.lastError
+      : refundPanel?.status.refund_status === "waiting_approval"
+        ? "高金额退款等待人工审批，本区块只读展示审批状态。"
+        : refundPanel?.status.refund_status === "succeeded"
+          ? "退款已成功，刷新后状态来自后端持久化记录。"
+          : "等待后端生成退款请求。";
 
 
-  function applyBackendCaseSnapshot(snapshot: CaseSnapshotResponse) {
+  function applyBackendCaseSnapshot(snapshot: CaseSnapshotResponse, allowSnapshotRefund = true) {
     const mappedCase = mapBackendCaseSummary(snapshot.case);
     setCaseQueue((current) => current.some((item) => item.id === mappedCase.id)
       ? current.map((item) => item.id === mappedCase.id ? mappedCase : item)
       : [mappedCase, ...current]);
     setSelectedCaseId(mappedCase.id);
+    persistSelectedCaseId(mappedCase.id);
     setMessages(mapBackendMessages(snapshot));
     setLastTurn(fromBackendTurn(snapshot.last_turn));
     setObservabilitySnapshot(snapshot.observability);
@@ -420,6 +624,14 @@ export function App() {
     setApproverId("supervisor_1");
     setApprovalComment("\u8bc1\u636e\u5b8c\u6574\uff0c\u540c\u610f\u7ee7\u7eed\u5904\u7406");
     setApprovalDecisionRecord(null);
+    setRefundPanel((current) => {
+      const nextRefundPanel = buildRefundPanelStateFromCaseSnapshot(snapshot, current, allowSnapshotRefund);
+      if (nextRefundPanel && nextRefundPanel !== current) {
+        persistActiveRefundRequestId(nextRefundPanel.refundRequestId);
+        setRefundRestoreError(null);
+      }
+      return nextRefundPanel;
+    });
   }
 
   useEffect(() => {
@@ -430,10 +642,12 @@ export function App() {
         if (cancelled) return;
         const mappedQueue = queue.cases.map(mapBackendCaseSummary);
         setCaseQueue(mappedQueue);
-        const firstCase = mappedQueue[0];
+        const preferredCaseId = loadSelectedCaseId();
+        if (!preferredCaseId) return;
+        const firstCase = mappedQueue.find((item) => item.id === preferredCaseId);
         if (!firstCase) return;
         const snapshot = await getCaseSnapshot(firstCase.id);
-        if (!cancelled) applyBackendCaseSnapshot(snapshot);
+        if (!cancelled) applyBackendCaseSnapshot(snapshot, !loadActiveRefundRequestId());
       } catch {
         // Keep local fallback data when the backend is not running.
       }
@@ -444,9 +658,38 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    async function restoreRefundStatus() {
+      const activeRefundRequestId = loadActiveRefundRequestId();
+      if (!activeRefundRequestId) return;
+      try {
+        const status = await getRefundStatus(activeRefundRequestId);
+        if (cancelled) return;
+        const restored = buildRefundPanelStateFromStatus(status);
+        setRefundPanel(restored);
+        persistActiveRefundRequestId(restored.refundRequestId);
+        setRefundRestoreError(null);
+      } catch {
+        if (!cancelled) {
+          setRefundPanel(null);
+          setRefundRestoreError({
+            refundRequestId: activeRefundRequestId,
+            message: `无法恢复退款申请 ${activeRefundRequestId}，请检查后端状态或清除当前退款申请。`
+          });
+        }
+      }
+    }
+    void restoreRefundStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function handleSelectCase(caseId: string) {
     const snapshot = buildCaseSnapshot(caseId);
     setSelectedCaseId(snapshot.selectedCase.id);
+    persistSelectedCaseId(snapshot.selectedCase.id);
     setMessages(snapshot.messages);
     setLastTurn(snapshot.lastTurn);
     setQuestion("");
@@ -480,10 +723,12 @@ export function App() {
     setQuestion("");
     let turn = simulateAgentTurn(text);
     let auditActor = "agent";
+    let refundStateFromResponse: RefundPanelState | null = null;
     try {
       const response = await postAgentMessage({ conversation_id: selectedCase.id, message: text });
       turn = fromBackendTurn(response);
       auditActor = response.audit_event.actor;
+      refundStateFromResponse = buildRefundPanelStateFromAgentResponse(response);
       await refreshConversationObservability(response.conversation_id);
     } catch {
       auditActor = "system";
@@ -503,10 +748,62 @@ export function App() {
     setApproverId("supervisor_1");
     setApprovalComment("证据完整，同意继续处理");
     setApprovalDecisionRecord(null);
+    if (refundStateFromResponse) {
+      setRefundPanel(refundStateFromResponse);
+      setRefundRestoreError(null);
+      persistActiveRefundRequestId(refundStateFromResponse.refundRequestId);
+    }
     setAuditEvents((current) => [
       [`audit_${10295 + current.length}`, turn.auditAction, auditActor, `intent=${turn.intent}; risk=${turn.risk}`],
       ...current.slice(0, 5)
     ]);
+  }
+
+  async function handleConfirmRefund() {
+    if (!refundPanel?.confirmationHash || !canConfirmRefund) return;
+
+    setIsConfirmingRefund(true);
+    try {
+      const confirmation = await confirmRefundRequest(refundPanel.refundRequestId, {
+        conversation_id: refundPanel.conversationId,
+        confirmation_hash: refundPanel.confirmationHash
+      });
+      const nextPanel: RefundPanelState = {
+        ...refundPanel,
+        status: {
+          ...refundPanel.status,
+          refund_status: confirmation.refund_status,
+          refund_record_id: confirmation.refund_record_id ?? refundPanel.status.refund_record_id,
+          idempotency_key: confirmation.idempotency_key ?? refundPanel.status.idempotency_key
+        },
+        confirmResult: confirmation,
+        lastError: null
+      };
+      setRefundPanel(nextPanel);
+      const latestStatus = await getRefundStatus(refundPanel.refundRequestId);
+      const restored = buildRefundPanelStateFromStatus(latestStatus, nextPanel);
+      const finalPanel = restored.status.refund_status === "succeeded"
+        ? { ...restored, confirmationHash: null }
+        : restored;
+      setRefundPanel(finalPanel);
+      setRefundRestoreError(null);
+      persistActiveRefundRequestId(finalPanel.refundRequestId);
+    } catch (error) {
+      setRefundPanel((current) => current
+        ? {
+          ...current,
+          lastError: error instanceof Error ? error.message : "Refund confirmation failed"
+        }
+        : current);
+    } finally {
+      setIsConfirmingRefund(false);
+    }
+  }
+
+  function handleClearActiveRefundRequest() {
+    persistActiveRefundRequestId(null);
+    setRefundPanel(null);
+    setRefundRestoreError(null);
   }
 
 
@@ -680,6 +977,31 @@ export function App() {
             </dl>
           </section>
           <section className="evidence-section"><div className="section-heading compact">Guardrails</div><p>Input Guardrail 先脱敏和拦截；Output Guardrail 再检查 PII、越权承诺和政策冲突。</p><dl className="fact-list"><div><dt>输入状态</dt><dd>{lastTurn.inputGuardrail.status}</dd></div><div><dt>输入分类</dt><dd>{guardrailCategory}</dd></div><div><dt>输入动作</dt><dd>{lastTurn.inputGuardrail.action}</dd></div><div><dt>输入原因</dt><dd>{guardrailReason}</dd></div><div><dt>输出状态</dt><dd>{lastTurn.outputGuardrail.status}</dd></div><div><dt>输出分类</dt><dd>{outputGuardrailCategory}</dd></div><div><dt>输出动作</dt><dd>{lastTurn.outputGuardrail.action}</dd></div><div><dt>检查项</dt><dd>{outputGuardrailChecks}</dd></div><div><dt>输出原因</dt><dd>{outputGuardrailReason}</dd></div></dl></section>
+          <section className="evidence-section refund-confirmation">
+            <div className="section-heading"><span>退款确认</span><strong>{refundPanel?.status.refund_status ?? "等待退款请求"}</strong></div>
+            <p>{refundConfirmationMessage}</p>
+            <dl className="fact-list refund-facts">
+              <div><dt>order_id</dt><dd>{refundPanel?.status.order_id ?? "等待退款请求"}</dd></div>
+              <div><dt>amount</dt><dd>{refundPanel ? `${refundPanel.status.amount} ${refundPanel.status.currency}` : "等待退款请求"}</dd></div>
+              <div><dt>request</dt><dd>{refundPanel?.refundRequestId ?? "等待退款请求"}</dd></div>
+              <div><dt>status</dt><dd>{refundPanel?.status.refund_status ?? "waiting"}</dd></div>
+              <div><dt>expires</dt><dd>{refundPanel?.status.expires_at ?? "等待退款请求"}</dd></div>
+              <div><dt>approval</dt><dd>{refundPanel?.status.approval_status ?? approvalState}</dd></div>
+              <div><dt>record</dt><dd>{refundPanel?.status.refund_record_id ?? "未生成"}</dd></div>
+              <div><dt>idempotency</dt><dd>{refundPanel?.status.idempotency_key ?? "未生成"}</dd></div>
+            </dl>
+            <div className="refund-actions">
+              <button type="button" onClick={handleConfirmRefund} disabled={!canConfirmRefund}>
+                {isConfirmingRefund ? "确认中" : "确认退款"}
+              </button>
+              {refundRestoreError ? (
+                <button className="secondary" type="button" onClick={handleClearActiveRefundRequest}>
+                  清除当前退款申请
+                </button>
+              ) : null}
+              <span>{refundPanel?.confirmationHash ? "已保存后端确认凭证" : "无可用确认凭证"}</span>
+            </div>
+          </section>
           <section className="evidence-section approval-review">
             <div className="section-heading"><span>HITL Approval</span><strong>{approvalState}</strong></div>
             <p>高金额、投诉、法律、账户异常必须停止自动执行。审批人需要先看完整业务证据，再决定批准或拒绝。</p>

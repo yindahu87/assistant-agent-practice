@@ -110,6 +110,56 @@ export type ControlledExecutionResponse = {
   };
 };
 
+export type RefundRequestSummary = {
+  refund_request_id: string;
+  refund_status: string;
+  order_id: string;
+  amount: number;
+  currency: string;
+  expires_at: string;
+  confirmation_hash?: string | null;
+  policy_basis: string[];
+};
+
+export type RefundConfirmationRequest = {
+  conversation_id: string;
+  confirmation_hash: string;
+};
+
+export type RefundConfirmationResponse = {
+  refund_request_id: string;
+  refund_status: string;
+  execution_status: "success" | "blocked";
+  block_reason?: string | null;
+  refund_record_id?: string | null;
+  idempotency_key?: string | null;
+};
+
+export type RefundStatusResponse = {
+  refund_request_id: string | null;
+  refund_id: string | null;
+  refund_status: string;
+  order_id: string;
+  amount: number;
+  currency: string;
+  conversation_id: string;
+  trace_id: string;
+  approval_id?: string | null;
+  approval_status: string;
+  confirmation_hash?: string | null;
+  refund_record_id?: string | null;
+  idempotency_key?: string | null;
+  tool_name: string;
+  provider_refund_id?: string | null;
+  failure_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+  expires_at?: string | null;
+  executed_at?: string | null;
+  failed_at?: string | null;
+  canceled_at?: string | null;
+};
+
 export type AgentMessageResponse = {
   conversation_id: string;
   trace_id: string;
@@ -130,6 +180,7 @@ export type AgentMessageResponse = {
   requires_approval: boolean;
   approval_status: string;
   approval_id: string | null;
+  refund_request?: RefundRequestSummary | null;
   tool_status: "ready_to_execute" | "blocked" | "read_only";
   audit_event: {
     action: string;
@@ -217,4 +268,27 @@ export async function getConversationObservability(conversationId: string): Prom
     throw new Error(`Conversation observability failed with status ${response.status}`);
   }
   return response.json() as Promise<ConversationObservabilityResponse>;
+}
+
+export async function getRefundStatus(refundRequestId: string): Promise<RefundStatusResponse> {
+  const response = await fetch(`/api/refunds/${refundRequestId}`);
+  if (!response.ok) {
+    throw new Error(`Refund status request failed with status ${response.status}`);
+  }
+  return response.json() as Promise<RefundStatusResponse>;
+}
+
+export async function confirmRefundRequest(
+  refundRequestId: string,
+  payload: RefundConfirmationRequest
+): Promise<RefundConfirmationResponse> {
+  const response = await fetch(`/api/refunds/${refundRequestId}/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) {
+    throw new Error(`Refund confirmation failed with status ${response.status}`);
+  }
+  return response.json() as Promise<RefundConfirmationResponse>;
 }

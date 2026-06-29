@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { App, buildCaseSnapshot, fromBackendTurn, mapBackendCaseSummary, simulateAgentTurn } from "./App";
+import { App, buildCaseSnapshot, buildRefundPanelStateFromAgentResponse, buildRefundPanelStateFromCaseSnapshot, persistActiveRefundRequestId, fromBackendTurn, loadSelectedCaseId, mapBackendCaseSummary, persistSelectedCaseId, simulateAgentTurn } from "./App";
 
 describe("App", () => {
   it("renders an interactive ecommerce support agent console", () => {
@@ -41,11 +41,20 @@ describe("App", () => {
     expect(html).toContain("latency_ms_p95");
     expect(html).toContain("token_usage_total");
     expect(html).toContain("Guardrails");
+    expect(html).toContain("退款确认");
+    expect(html).toContain("等待退款请求");
     expect(html).toContain("输出状态");
     expect(html).toContain("检查项");
     expect(html).toContain("请输入客户问题");
     expect(html).toContain("发送问题");
     expect(html).not.toContain("readOnly");
+  });
+
+  it("does not seed the first mock case before the user selects or asks", () => {
+    const html = renderToStaticMarkup(<App />);
+
+    expect(html).not.toContain("ORD-20260624-1832");
+    expect(html).not.toContain("CASE-2406-001");
   });
 
   it("maps backend case summaries into the frontend queue model", () => {
@@ -96,6 +105,220 @@ describe("App", () => {
     expect(turn.outputGuardrail.status).toBe("passed");
     expect(turn.outputGuardrail.checked_categories).toEqual(["pii_leakage", "unauthorized_commitment", "policy_conflict"]);
   });
+
+  it("captures only the backend-issued refund confirmation scope from an agent response", () => {
+    const state = buildRefundPanelStateFromAgentResponse({
+      conversation_id: "conv_low_confirm",
+      trace_id: "trace_1",
+      reply: "等待用户确认",
+      intent: "refund_request",
+      risk: "low",
+      amount: 328.6,
+      order_id: "ORD-20260624-1832",
+      tool_results: {},
+      tool_calls: [],
+      requires_approval: false,
+      approval_status: "approval_not_required",
+      approval_id: null,
+      refund_request: {
+        refund_request_id: "refund_req_1",
+        refund_status: "waiting_user_confirmation",
+        order_id: "ORD-20260624-1832",
+        amount: 328.6,
+        currency: "CNY",
+        expires_at: "2026-06-28T10:00:00Z",
+        confirmation_hash: "sha256:server-issued",
+        policy_basis: ["refund_policy_v2026_06@2026.06#refund-auto-limit"]
+      },
+      tool_status: "ready_to_execute",
+      audit_event: { action: "tool.ready", actor: "agent", detail: "intent=refund_request" },
+      audit_events: [],
+      trace_steps: []
+    } as never);
+
+    expect(state).toMatchObject({
+      refundRequestId: "refund_req_1",
+      conversationId: "conv_low_confirm",
+      confirmationHash: "sha256:server-issued",
+      status: {
+        refund_status: "waiting_user_confirmation",
+        order_id: "ORD-20260624-1832",
+        amount: 328.6,
+        expires_at: "2026-06-28T10:00:00Z",
+        approval_status: "approval_not_required"
+      }
+    });
+    expect(Object.keys(state ?? {})).not.toContain("computedHash");
+  });
+
+  it("stores only the active refund request id in localStorage", () => {
+    const storage = new Map<string, string>();
+    persistActiveRefundRequestId("refund_req_1", {
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key)
+    });
+
+    expect(storage.get("customer_agent.active_refund_request_id")).toBe("refund_req_1");
+    expect([...storage.values()].join(" ")).not.toContain("sha256:");
+    expect([...storage.values()].join(" ")).not.toContain("conv_");
+    expect([...storage.values()].join(" ")).not.toContain("328.6");
+  });
+
+  it("persists the selected case id for refresh restore", () => {
+    const storage = new Map<string, string>();
+    const storageApi = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key)
+    };
+
+    persistSelectedCaseId("CASE-2406-002", storageApi);
+
+    expect(storage.get("customer_agent.selected_case_id")).toBe("CASE-2406-002");
+    expect(loadSelectedCaseId(storageApi)).toBe("CASE-2406-002");
+  });
+
+  it("keeps the restored refund panel when a case snapshot has no refund request", () => {
+    const restored = {
+      refundRequestId: "refund_req_restored",
+      conversationId: "conv_restored",
+      confirmationHash: null,
+      status: {
+        refund_request_id: "refund_req_restored",
+        refund_status: "succeeded",
+        order_id: "ORD-20260624-1832",
+        amount: 328.6,
+        currency: "CNY",
+        expires_at: null,
+        approval_id: null,
+        approval_status: "approval_not_required",
+        refund_record_id: "refund_1",
+        idempotency_key: "execute_refund:refund_req_restored",
+        failure_reason: null,
+        executed_at: "2026-06-27T10:05:00Z"
+      },
+      confirmResult: null,
+      lastError: null
+    };
+
+    const next = buildRefundPanelStateFromCaseSnapshot({
+      case: {
+        case_id: "CASE-2406-001",
+        customer: "王*明",
+        member_level: "黑钻会员",
+        intent: "refund_request",
+        status: "自动闭环候选",
+        risk: "low",
+        amount: 328.6,
+        order_id: "ORD-20260624-1832",
+        paid_at: "2026-06-22 14:18",
+        logistics: "已签收",
+        summary: "退款",
+        route: "售后退款 SOP",
+        decision: "等待确认",
+        tags: []
+      },
+      messages: [],
+      last_turn: {
+        conversation_id: "CASE-2406-001",
+        trace_id: "trace_without_refund",
+        reply: "普通 case snapshot",
+        intent: "order_query",
+        risk: "medium",
+        amount: null,
+        order_id: null,
+        tool_results: {},
+        tool_calls: [],
+        requires_approval: false,
+        approval_status: "approval_not_required",
+        approval_id: null,
+        refund_request: null,
+        tool_status: "read_only",
+        audit_event: { action: "tool.ready", actor: "agent", detail: "no refund" },
+        audit_events: [],
+        trace_steps: []
+      },
+      observability: { conversation_id: "CASE-2406-001", trace_id: null, trace_steps: [], audit_events: [], metrics: {} }
+    } as never, restored);
+
+    expect(next).toBe(restored);
+  });
+
+  it("does not let a mount-time case snapshot replace an active restored refund", () => {
+    const restored = {
+      refundRequestId: "refund_req_active",
+      conversationId: "conv_active",
+      confirmationHash: "sha256:active",
+      status: {
+        refund_request_id: "refund_req_active",
+        refund_status: "waiting_user_confirmation",
+        order_id: "ORD-20260624-1832",
+        amount: 328.6,
+        currency: "CNY",
+        expires_at: "2026-06-28T10:05:00Z",
+        approval_id: null,
+        approval_status: "approval_not_required",
+        refund_record_id: null,
+        idempotency_key: null,
+        failure_reason: null,
+        executed_at: null
+      },
+      confirmResult: null,
+      lastError: null
+    };
+
+    const snapshotRefund = buildRefundPanelStateFromCaseSnapshot({
+      case: {
+        case_id: "CASE-2406-001",
+        customer: "王*明",
+        member_level: "黑钻会员",
+        intent: "refund_request",
+        status: "自动闭环候选",
+        risk: "low",
+        amount: 328.6,
+        order_id: "ORD-20260624-1832",
+        paid_at: "2026-06-22 14:18",
+        logistics: "已签收",
+        summary: "退款",
+        route: "售后退款 SOP",
+        decision: "等待确认",
+        tags: []
+      },
+      messages: [],
+      last_turn: {
+        conversation_id: "CASE-2406-001",
+        trace_id: "trace_snapshot",
+        reply: "snapshot refund",
+        intent: "refund_request",
+        risk: "low",
+        amount: 328.6,
+        order_id: "ORD-20260624-1832",
+        tool_results: {},
+        tool_calls: [],
+        requires_approval: false,
+        approval_status: "approval_not_required",
+        approval_id: null,
+        refund_request: {
+          refund_request_id: "refund_req_snapshot",
+          refund_status: "succeeded",
+          order_id: "ORD-20260624-1832",
+          amount: 328.6,
+          currency: "CNY",
+          expires_at: "2026-06-28T10:00:00Z",
+          confirmation_hash: null,
+          policy_basis: ["refund_policy_v2026_06@2026.06#refund-auto-limit"]
+        },
+        tool_status: "ready_to_execute",
+        audit_event: { action: "tool.ready", actor: "agent", detail: "snapshot refund" },
+        audit_events: [],
+        trace_steps: []
+      },
+      observability: { conversation_id: "CASE-2406-001", trace_id: null, trace_steps: [], audit_events: [], metrics: {} }
+    } as never, restored, false);
+
+    expect(snapshotRefund).toBe(restored);
+  });
+
   it("simulates an agent turn for high-value refunds with HITL approval", () => {
     const turn = simulateAgentTurn("我要退 1269 元，物流一直不动");
 

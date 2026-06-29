@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { decideApproval, executeApprovedAction, getCaseSnapshot, getCases, getConversationObservability, getHealth, postAgentMessage } from "./client";
+import { confirmRefundRequest, decideApproval, executeApprovedAction, getCaseSnapshot, getCases, getConversationObservability, getHealth, getRefundStatus, postAgentMessage } from "./client";
 
 describe("getHealth", () => {
   afterEach(() => {
@@ -209,5 +209,92 @@ describe("getConversationObservability", () => {
       metrics: { request_count: 1 }
     });
     expect(fetch).toHaveBeenCalledWith("/api/observability/conversations/conv_1");
+  });
+});
+
+describe("refund request api", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("loads the persisted refund request aggregate status", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          refund_request_id: "refund_req_1",
+          refund_id: null,
+          refund_status: "waiting_user_confirmation",
+          order_id: "ORD-20260624-1832",
+          amount: 328.6,
+          currency: "CNY",
+          conversation_id: "conv_1",
+          trace_id: "trace_1",
+          approval_id: null,
+          approval_status: "approval_not_required",
+          refund_record_id: null,
+          idempotency_key: null,
+          tool_name: "execute_refund",
+          provider_refund_id: null,
+          failure_reason: null,
+          created_at: "2026-06-27T10:00:00Z",
+          updated_at: "2026-06-27T10:00:00Z",
+          expires_at: "2026-06-28T10:00:00Z",
+          confirmation_hash: "sha256:server-issued",
+          executed_at: null,
+          failed_at: null,
+          canceled_at: null
+        })
+      })
+    );
+
+    await expect(getRefundStatus("refund_req_1")).resolves.toMatchObject({
+      refund_request_id: "refund_req_1",
+      refund_status: "waiting_user_confirmation",
+      order_id: "ORD-20260624-1832",
+      amount: 328.6,
+      confirmation_hash: "sha256:server-issued"
+    });
+    expect(fetch).toHaveBeenCalledWith("/api/refunds/refund_req_1");
+  });
+
+  it("confirms a refund request with only the server-issued scope and hash", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          refund_request_id: "refund_req_1",
+          refund_status: "succeeded",
+          execution_status: "success",
+          block_reason: null,
+          refund_record_id: "refund_1",
+          idempotency_key: "execute_refund:refund_req_1"
+        })
+      })
+    );
+
+    await expect(
+      confirmRefundRequest("refund_req_1", {
+        conversation_id: "conv_1",
+        confirmation_hash: "sha256:server-issued"
+      })
+    ).resolves.toMatchObject({
+      refund_status: "succeeded",
+      execution_status: "success",
+      refund_record_id: "refund_1"
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/refunds/refund_req_1/confirm",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversation_id: "conv_1",
+          confirmation_hash: "sha256:server-issued"
+        })
+      })
+    );
   });
 });
