@@ -4,7 +4,7 @@
 
 ## 当前阶段
 
-基线整理已完成：退款/审批/执行幂等/审计持久化、PostgreSQL readiness、前端 case 状态恢复、退款确认恢复、会话持久化设计文档和执行计划已经提交到 `codex/spec-ecommerce-agent`。当前工作区只剩 `.gitignore` 覆盖的本地运行产物，没有未提交的真实代码或文档变更。下一阶段可以在干净基线上实现 `conversations` / `conversation_messages` 持久化，用数据库替换进程内 `_CASE_STATES` 的核心职责。
+会话消息持久化实现已在隔离分支 `codex/conversation-persistence` 中完成主要后端代码：新增 `conversations` / `conversation_messages` 表、Alembic migration、`ConversationRepository`、会话响应脱敏保存，以及 `GET /api/cases/{case_id}` 从数据库恢复真实用户消息和最后一轮 Agent 可恢复状态。当前仍有未提交 diff：Task 4/5 的 case service 改造和本状态文档更新因 Codex 用量限制暂时无法提交；前端 smoke 在普通沙箱下仍因 Windows `spawn EPERM` 失败，尚未能用提升权限重跑。
 
 退款记录与状态查询最小闭环已完成：新增独立 `refund_records` 主记录、`RefundRepository`、`GET /api/refunds/{refund_id}` 查询入口，并在审批通过后的受控 `execute_refund` 成功分支写入 `refund_status=succeeded`。现有审批状态、执行幂等键和审计事件仍各自保留职责；低金额路径仍只到 `ready_to_execute`，request-level message 幂等、真实支付回调、失败补偿和前端改造仍未实现。
 
@@ -59,7 +59,7 @@ PostgreSQL 集成测试环境 Task 3 已完成真实验证：本机 `.venv` 已�
 
 ## 下一步
 
-下一步唯一任务：实现会话消息持久化，把真实用户输入、Agent 面向用户回复、必要系统事件以及 `trace_id` / `refund_request_id` / `approval_id` 关联引用写入 `conversations` / `conversation_messages` 或等价表结构，并让 `GET /api/cases/{case_id}` 从数据库恢复会话。退款、审批、执行、幂等状态仍以 `refund_requests`、`approval_requests`、`refund_records`、`controlled_execution_keys` 为事实来源；会话表只保存引用，不复制这些状态为真相。
+下一步唯一任务：等 Codex 提交权限恢复后，提交当前未提交的会话持久化改造和状态文档，然后重跑前端 smoke（必要时提升权限）并完成阶段收尾。不要在提交前扩展退款、审批、真实支付、MQ、Redis 或前端新页面。
 
 ## 阶段结束提醒
 
@@ -2292,3 +2292,63 @@ Pop-Location
 
 下一步唯一任务：
 - 基于 `docs/superpowers/plans/2026-06-29-conversation-persistence.md` 实现第一版会话消息持久化，目标是替换进程内 `_CASE_STATES` 的核心职责；不扩展退款、审批、真实支付、MQ、Redis 或前端新页面。
+
+## Conversation Persistence 实现进展（2026-06-29）
+
+本轮已在隔离 worktree `C:\Users\51322\Documents\客服agent\.worktrees\conversation-persistence` 和分支 `codex/conversation-persistence` 中完成会话消息持久化的主要后端实现。
+
+已完成内容：
+- 新增 `ConversationRecord` 和 `ConversationMessageRecord`，runtime schema bootstrap 会创建 `conversations` 与 `conversation_messages`。
+- 新增 Alembic migration `20260629_0004_conversations.py`，让版本化迁移路径也能创建会话表。
+- 新增 `ConversationRepository`，支持追加用户消息、Agent 面向用户回复、系统事件，并按 `sequence_no` 恢复多轮会话。
+- 新增会话保存 sanitizer：`tool_results` 保存为空对象，`refund_request.confirmation_hash` 保存为 `null`，不持久化原始敏感工具结果和确认凭证。
+- `record_case_agent_turn()` 已改为写入数据库；`build_case_snapshot()` 优先从数据库恢复真实用户输入和最后一轮 Agent 可恢复状态。
+- 审批状态刷新仍以 `approval_requests` 为事实来源；会话表只保存 `approval_id` / `refund_request_id` 等引用。
+- 默认 mock case 预览不会写入会话表，只有用户真实发送消息才会创建持久化会话。
+
+已提交内容：
+- `7a090d6 feat: add conversation persistence models`
+- `1ee6530 feat: add conversation persistence migration`
+- `9219311 feat: persist conversation turns`
+
+尚未提交内容：
+- `backend/src/customer_agent/cases/service.py`
+- `backend/tests/test_cases_api.py`
+- `docs/project-status.md`
+
+未提交原因：
+- 尝试提交 Task 4/5 时，Codex 提升权限请求被当前用量限制拒绝。没有绕过该限制继续执行 git commit。
+
+已执行验证：
+```powershell
+Push-Location backend
+$env:PYTHONPATH='src'
+C:\Users\51322\Documents\客服agent\backend\.venv\Scripts\python.exe -m pytest tests/test_conversation_persistence.py tests/test_cases_api.py tests/test_persistence_database.py tests/test_migrations.py -q
+Pop-Location
+```
+结果：`13 passed`。
+
+```powershell
+Push-Location backend
+$env:PYTHONPATH='src'
+C:\Users\51322\Documents\客服agent\backend\.venv\Scripts\python.exe -m pytest
+Pop-Location
+```
+结果：`71 passed, 15 skipped, 1 warning`。warning 来自 pytest cache 写入权限，不影响业务断言。
+
+```powershell
+Push-Location frontend
+$env:CI='true'
+pnpm test -- src/App.test.tsx
+Pop-Location
+```
+结果：普通沙箱下失败于 Vite/Rolldown 的 Windows `spawn EPERM`。本轮因 Codex 用量限制，未能提升权限重跑前端 smoke。
+
+当前遗留问题和风险：
+- Task 4/5 的 case service 改造已经通过测试，但尚未提交。
+- 前端代码本轮未改动；前端 smoke 需要在权限允许后重跑确认。
+- 会话持久化尚未做 message-level idempotency，重复提交同一用户消息仍可能产生重复轮次。
+- 左侧 mock case 队列、前端 selected case、UI 面板状态仍不入库，符合当前阶段边界。
+
+下一步唯一任务：
+- 等提交权限恢复后，提交未提交 diff，重跑前端 smoke 和必要的后端验证，再做阶段收尾。不要在提交前扩展其他业务范围。
