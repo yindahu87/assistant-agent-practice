@@ -1,7 +1,17 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from customer_agent.approval.service import approval_service
+from customer_agent.cases import service as case_service
 from customer_agent.main import create_app
+from customer_agent.observability.store import observability_store
+
+
+@pytest.fixture(autouse=True)
+def clear_case_api_state() -> None:
+    case_service.conversation_repository.clear()
+    approval_service.clear()
+    observability_store.clear()
 
 
 @pytest.mark.anyio
@@ -67,9 +77,44 @@ async def test_case_snapshot_keeps_real_user_message_after_agent_turn() -> None:
 
 
 @pytest.mark.anyio
+async def test_case_snapshot_recovers_real_message_from_database_after_service_reload() -> None:
+    transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await client.post(
+            "/api/agent/message",
+            json={
+                "conversation_id": "CASE-2406-002",
+                "message": "persist this real customer question for ORD-20260623-0917",
+            },
+        )
+
+    if hasattr(case_service, "_CASE_STATES"):
+        case_service._CASE_STATES.clear()
+
+    second_transport = ASGITransport(app=create_app())
+    async with AsyncClient(transport=second_transport, base_url="http://test") as client:
+        snapshot_response = await client.get("/api/cases/CASE-2406-002")
+
+    assert snapshot_response.status_code == 200
+    body = snapshot_response.json()
+    assert any(
+        message["text"] == "persist this real customer question for ORD-20260623-0917"
+        for message in body["messages"]
+    )
+    assert body["last_turn"]["order_id"] == "ORD-20260623-0917"
+
+
+@pytest.mark.anyio
 async def test_case_snapshot_does_not_regenerate_approval_on_refresh() -> None:
     transport = ASGITransport(app=create_app())
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await client.post(
+            "/api/agent/message",
+            json={
+                "conversation_id": "CASE-2406-002",
+                "message": "I want refund for ORD-20260623-0917",
+            },
+        )
         first_response = await client.get("/api/cases/CASE-2406-002")
         approval_id = first_response.json()["last_turn"]["approval_id"]
         second_response = await client.get("/api/cases/CASE-2406-002")
@@ -82,6 +127,13 @@ async def test_case_snapshot_does_not_regenerate_approval_on_refresh() -> None:
 async def test_case_snapshot_refreshes_approval_status_after_decision() -> None:
     transport = ASGITransport(app=create_app())
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await client.post(
+            "/api/agent/message",
+            json={
+                "conversation_id": "CASE-2406-002",
+                "message": "I want refund for ORD-20260623-0917",
+            },
+        )
         first_response = await client.get("/api/cases/CASE-2406-002")
         approval_id = first_response.json()["last_turn"]["approval_id"]
         await client.post(

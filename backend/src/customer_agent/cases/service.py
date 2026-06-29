@@ -1,8 +1,10 @@
 from customer_agent.cases.schemas import CaseMessage, CaseQueueResponse, CaseSnapshotResponse, CaseSummary
 from customer_agent.approval.service import approval_service
+from customer_agent.core.database import SessionLocal
 from customer_agent.observability.store import observability_store
 from customer_agent.orchestrator.mock_agent import simulate_agent_message
 from customer_agent.orchestrator.schemas import AgentMessageRequest, AgentMessageResponse
+from customer_agent.persistence.repositories import ConversationRepository, PersistedConversationSnapshot
 
 _CASES = [
     CaseSummary(
@@ -56,7 +58,7 @@ _CASES = [
 ]
 
 
-_CASE_STATES: dict[str, tuple[list[CaseMessage], AgentMessageResponse]] = {}
+conversation_repository = ConversationRepository(SessionLocal)
 
 def list_cases() -> CaseQueueResponse:
     return CaseQueueResponse(cases=_CASES)
@@ -84,6 +86,18 @@ def _messages_for_turn(case_id: str, user_message: str, last_turn: AgentMessageR
     ]
 
 
+def _messages_from_persisted(snapshot: PersistedConversationSnapshot) -> list[CaseMessage]:
+    role_map = {"customer": "\u5ba2\u6237", "agent": "Agent", "system": "\u7cfb\u7edf"}
+    return [
+        CaseMessage(
+            id=message.message_id,
+            role=role_map.get(message.role, message.role),
+            text=message.content,
+        )
+        for message in snapshot.messages
+    ]
+
+
 def _refresh_approval_status(last_turn: AgentMessageResponse) -> AgentMessageResponse:
     if not last_turn.approval_id:
         return last_turn
@@ -99,20 +113,29 @@ def _refresh_approval_status(last_turn: AgentMessageResponse) -> AgentMessageRes
     return last_turn.model_copy(update={"approval_status": approval_status, "tool_status": tool_status})
 
 
-def _snapshot_from_state(item: CaseSummary, state: tuple[list[CaseMessage], AgentMessageResponse]) -> CaseSnapshotResponse:
-    messages, last_turn = state
+def _observability_snapshot(conversation_id: str, last_turn: AgentMessageResponse):
+    snapshot = observability_store.snapshot(conversation_id)
+    if snapshot.trace_id is None:
+        return snapshot.model_copy(update={"trace_id": last_turn.trace_id})
+    return snapshot
+
+
+def _snapshot_from_messages(
+    item: CaseSummary,
+    messages: list[CaseMessage],
+    last_turn: AgentMessageResponse,
+) -> CaseSnapshotResponse:
     refreshed_turn = _refresh_approval_status(last_turn)
-    if refreshed_turn is not last_turn:
+    if refreshed_turn != last_turn and messages:
         messages = [
             *messages[:-1],
             CaseMessage(id=messages[-1].id, role=messages[-1].role, text=_case_status_text(refreshed_turn)),
         ]
-        _CASE_STATES[item.case_id] = (messages, refreshed_turn)
     return CaseSnapshotResponse(
         case=item,
         messages=messages,
         last_turn=refreshed_turn,
-        observability=observability_store.snapshot(item.case_id),
+        observability=_observability_snapshot(item.case_id, refreshed_turn),
     )
 
 
@@ -120,21 +143,19 @@ def record_case_agent_turn(conversation_id: str, user_message: str, response: Ag
     item = get_case(conversation_id)
     if item is None:
         return
-    messages, _last_turn = _CASE_STATES.get(conversation_id, ([], response))
-    next_index = len(messages) + 1
-    next_messages = [
-        *messages,
-        CaseMessage(id=f"{conversation_id}-m{next_index}", role="\u5ba2\u6237", text=user_message),
-        CaseMessage(id=f"{conversation_id}-m{next_index + 1}", role="Agent", text=response.reply),
-        CaseMessage(id=f"{conversation_id}-m{next_index + 2}", role="\u7cfb\u7edf", text=_case_status_text(response)),
-    ]
-    _CASE_STATES[conversation_id] = (next_messages, response)
+    conversation_repository.append_turn(
+        conversation_id=conversation_id,
+        case_id=item.case_id,
+        customer_message=user_message,
+        agent_response=response,
+    )
 
 
 def build_case_snapshot(item: CaseSummary) -> CaseSnapshotResponse:
-    state = _CASE_STATES.get(item.case_id)
-    if state is not None:
-        return _snapshot_from_state(item, state)
+    persisted = conversation_repository.get_snapshot(item.case_id)
+    if persisted is not None:
+        last_turn = AgentMessageResponse(**persisted.last_agent_response)
+        return _snapshot_from_messages(item, _messages_from_persisted(persisted), last_turn)
 
     customer_text = build_customer_message(item)
     last_turn = simulate_agent_message(
@@ -142,5 +163,4 @@ def build_case_snapshot(item: CaseSummary) -> CaseSnapshotResponse:
     )
     observability_store.record_agent_response(last_turn)
     messages = _messages_for_turn(item.case_id, customer_text, last_turn)
-    _CASE_STATES[item.case_id] = (messages, last_turn)
-    return _snapshot_from_state(item, _CASE_STATES[item.case_id])
+    return _snapshot_from_messages(item, messages, last_turn)
