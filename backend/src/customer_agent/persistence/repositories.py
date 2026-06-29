@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -8,10 +9,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from customer_agent.approval.schemas import ApprovalRequest
 from customer_agent.domain.enums import RefundStatus
+from customer_agent.domain.ids import new_id
 from customer_agent.observability.schemas import ObservabilityAuditEvent
+from customer_agent.orchestrator.schemas import AgentMessageResponse
 from customer_agent.persistence.models import (
     ApprovalRequestRecord,
     AuditEventRecord,
+    ConversationMessageRecord,
+    ConversationRecord,
     ControlledExecutionKeyRecord,
     MetricEventRecord,
     RefundRecordRow,
@@ -20,6 +25,147 @@ from customer_agent.persistence.models import (
 from customer_agent.refunds.schemas import RefundRecord, RefundRecordCreate, RefundRequest, RefundRequestCreate
 
 SessionFactory = sessionmaker[Session] | Callable[[], Session]
+
+
+@dataclass(frozen=True)
+class PersistedConversationMessage:
+    message_id: str
+    conversation_id: str
+    sequence_no: int
+    role: str
+    content: str
+    trace_id: str | None
+    approval_id: str | None
+    refund_request_id: str | None
+
+
+@dataclass(frozen=True)
+class PersistedConversationSnapshot:
+    conversation_id: str
+    case_id: str
+    last_trace_id: str | None
+    last_agent_response: dict
+    messages: list[PersistedConversationMessage]
+
+
+def sanitize_agent_response_for_conversation(response: AgentMessageResponse) -> dict:
+    data = response.model_dump(mode="json")
+    data["tool_results"] = {}
+    refund_request = data.get("refund_request")
+    if refund_request is not None:
+        refund_request["confirmation_hash"] = None
+    return data
+
+
+class ConversationRepository:
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    def append_turn(
+        self,
+        conversation_id: str,
+        case_id: str,
+        customer_message: str,
+        agent_response: AgentMessageResponse,
+    ) -> None:
+        now = datetime.now(UTC)
+        last_agent_response = sanitize_agent_response_for_conversation(agent_response)
+        approval_id = agent_response.approval_id
+        refund_request_id = (
+            agent_response.refund_request.refund_request_id
+            if agent_response.refund_request is not None
+            else None
+        )
+        with self._session_factory() as session:
+            conversation = session.get(ConversationRecord, conversation_id)
+            if conversation is None:
+                conversation = ConversationRecord(
+                    conversation_id=conversation_id,
+                    case_id=case_id,
+                    last_trace_id=agent_response.trace_id,
+                    last_agent_response_json=json.dumps(last_agent_response, ensure_ascii=False),
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(conversation)
+                next_sequence = 1
+            else:
+                next_sequence = (
+                    session.scalar(
+                        select(ConversationMessageRecord.sequence_no)
+                        .where(ConversationMessageRecord.conversation_id == conversation_id)
+                        .order_by(ConversationMessageRecord.sequence_no.desc())
+                    )
+                    or 0
+                ) + 1
+                conversation.case_id = case_id
+                conversation.last_trace_id = agent_response.trace_id
+                conversation.last_agent_response_json = json.dumps(
+                    last_agent_response,
+                    ensure_ascii=False,
+                )
+                conversation.updated_at = now
+
+            system_content = (
+                f"intent={agent_response.intent} / risk={agent_response.risk} / "
+                f"tool_status={agent_response.tool_status}"
+            )
+            rows = [
+                ("customer", customer_message),
+                ("agent", agent_response.reply),
+                ("system", system_content),
+            ]
+            for offset, (role, content) in enumerate(rows):
+                session.add(
+                    ConversationMessageRecord(
+                        message_id=new_id("msg"),
+                        conversation_id=conversation_id,
+                        sequence_no=next_sequence + offset,
+                        role=role,
+                        content=content,
+                        trace_id=agent_response.trace_id,
+                        approval_id=approval_id,
+                        refund_request_id=refund_request_id,
+                        created_at=now,
+                    )
+                )
+            session.commit()
+
+    def get_snapshot(self, conversation_id: str) -> PersistedConversationSnapshot | None:
+        with self._session_factory() as session:
+            conversation = session.get(ConversationRecord, conversation_id)
+            if conversation is None:
+                return None
+            records = session.scalars(
+                select(ConversationMessageRecord)
+                .where(ConversationMessageRecord.conversation_id == conversation_id)
+                .order_by(ConversationMessageRecord.sequence_no.asc())
+            ).all()
+            return PersistedConversationSnapshot(
+                conversation_id=conversation.conversation_id,
+                case_id=conversation.case_id,
+                last_trace_id=conversation.last_trace_id,
+                last_agent_response=json.loads(conversation.last_agent_response_json or "{}"),
+                messages=[
+                    PersistedConversationMessage(
+                        message_id=record.message_id,
+                        conversation_id=record.conversation_id,
+                        sequence_no=record.sequence_no,
+                        role=record.role,
+                        content=record.content,
+                        trace_id=record.trace_id,
+                        approval_id=record.approval_id,
+                        refund_request_id=record.refund_request_id,
+                    )
+                    for record in records
+                ],
+            )
+
+    def clear(self) -> None:
+        with self._session_factory() as session:
+            session.query(ConversationMessageRecord).delete()
+            session.query(ConversationRecord).delete()
+            session.commit()
 
 
 class ApprovalRepository:
