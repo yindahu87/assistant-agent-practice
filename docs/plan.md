@@ -112,3 +112,21 @@
 - migration 创建的表与当前 `persistence.models` 的核心表一致。
 - 后端完整 `pytest` 通过。
 - `docs/project-status.md` 能查到阶段 7 当前任务、风险和下一步。
+
+## 阶段 8：PostgreSQL 驱动、连接池与部署环境策略
+
+任务：
+
+- 选择 PostgreSQL Python 驱动，并明确同步 SQLAlchemy runtime 的依赖边界。
+- 定义数据库连接池配置项，包括 pool size、overflow、timeout、recycle 和 pre-ping 策略。
+- 定义部署环境变量策略，区分本地 SQLite、CI SQLite 和未来 PostgreSQL 环境。
+- 明确凭证不进入仓库，生产数据库 URL 只通过环境变量或部署密钥注入。
+- 设计非 SQLite 启动时的迁移检查与 fail-fast 策略，避免应用连接到未迁移 schema。
+- 保留真实 PostgreSQL 接入、连接池调优和迁移演练为后续受控实现任务。
+
+验收条件：
+
+- `docs/superpowers/plans/2026-06-26-postgresql-driver-pool-env-strategy.md` 记录驱动、连接池、环境变量和迁移检查策略。
+- `docs/decisions.md` 记录 PostgreSQL 接入前必须先冻结配置与凭证边界的决策。
+- `docs/project-status.md` 能查到阶段 8 策略准备状态、风险和下一步唯一任务。
+- 本阶段不接入真实支付、真实物流、真实 LLM，也不提交真实数据库凭证。

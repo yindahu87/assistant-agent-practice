@@ -65,3 +65,15 @@
 决策：`Base.metadata.create_all` 只保留为本地 SQLite MVP bootstrap 和测试辅助；进入 PostgreSQL 或任何长期运行环境时，schema 必须通过 Alembic migration 管理。
 
 原因：审批、执行幂等、审计和指标都是可审计证据链。生产 schema 必须可版本化、可回滚、可审查，不能依赖应用导入时隐式建表。
+
+## 12. PostgreSQL 接入前先冻结驱动、连接池和环境变量策略
+
+决策：真实 PostgreSQL 接入前，先把驱动选择、SQLAlchemy 连接池参数、部署环境变量、凭证注入方式和迁移检查策略写成计划；后续实现只能通过这些边界接入，不在业务模块中散落数据库配置。
+
+原因：数据库连接配置会影响审批、幂等、审计和指标这条证据链的可靠性。先冻结策略可以避免把凭证、连接池调优、迁移检查和业务逻辑混在一起，也能确保非 SQLite 环境不会绕过 Alembic 直接运行在未知 schema 上。
+
+## 13. PostgreSQL 集成测试先走本地 Docker Compose
+
+决策：真实 PostgreSQL 集成测试环境先采用本地 Docker Compose 作为 opt-in 验证路径；默认 `pytest` 和现有 CI gate 继续使用 SQLite 与 mocked URL / Alembic 状态测试。CI service container 等仓库存在明确 CI workflow 后再接入。
+
+原因：本地 Docker Compose 能最小化验证真实 `psycopg` driver、SQLAlchemy engine 分支、Alembic migration、启动 schema check 和持久化 repository 行为，同时不要求每个开发者或默认测试环境都具备 Docker。CI service container 是长期正确方向，但在 CI 平台和 workflow 尚未固化前接入会把测试环境决策与 CI 形态决策混在一起。
