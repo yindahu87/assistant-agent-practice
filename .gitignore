@@ -13,3 +13,14 @@ dist/
 *.tsbuildinfo
 frontend/vite.config.d.ts
 frontend/vite.config.js
+.tmp/
+backend/customer_agent.db
+backend/server-*.log
+backend/server-*.err.log
+backend/.pytest-basetemp/
+backend/.pytest-local-temp/
+backend/.pytest-tmp/
+pytest_runtime_tmp/
+pytest_tmp/
+.pytest-persistence/
+.pytest-conversations/
