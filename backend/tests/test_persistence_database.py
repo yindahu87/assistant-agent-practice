@@ -32,6 +32,8 @@ def test_initialize_database_creates_runtime_tables() -> None:
             "refund_records",
             "audit_events",
             "metric_events",
+            "conversations",
+            "conversation_messages",
         }.issubset(tables)
     finally:
         engine.dispose()
