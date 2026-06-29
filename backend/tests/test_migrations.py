@@ -44,6 +44,8 @@ def test_alembic_upgrade_creates_runtime_tables() -> None:
             "refund_records",
             "audit_events",
             "metric_events",
+            "conversations",
+            "conversation_messages",
         }.issubset(tables)
     finally:
         database_path.unlink(missing_ok=True)
