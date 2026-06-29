@@ -1,8 +1,10 @@
 # 项目状态
 
-更新时间：2026-06-27
+更新时间：2026-06-29
 
 ## 当前阶段
+
+基线整理已完成：退款/审批/执行幂等/审计持久化、PostgreSQL readiness、前端 case 状态恢复、退款确认恢复、会话持久化设计文档和执行计划已经提交到 `codex/spec-ecommerce-agent`。当前工作区只剩 `.gitignore` 覆盖的本地运行产物，没有未提交的真实代码或文档变更。下一阶段可以在干净基线上实现 `conversations` / `conversation_messages` 持久化，用数据库替换进程内 `_CASE_STATES` 的核心职责。
 
 退款记录与状态查询最小闭环已完成：新增独立 `refund_records` 主记录、`RefundRepository`、`GET /api/refunds/{refund_id}` 查询入口，并在审批通过后的受控 `execute_refund` 成功分支写入 `refund_status=succeeded`。现有审批状态、执行幂等键和审计事件仍各自保留职责；低金额路径仍只到 `ready_to_execute`，request-level message 幂等、真实支付回调、失败补偿和前端改造仍未实现。
 
@@ -44,6 +46,7 @@ PostgreSQL 集成测试环境 Task 3 已完成真实验证：本机 `.venv` 已�
 - 阶段 5 Dashboard 核心指标展示已完成。
 - 阶段 5 生产化接入预留点已完成。
 - 阶段 5 总体验收与文档一致性自检已完成。
+- 退款/审批持久化基线、前端 case 状态恢复基线和会话持久化设计/计划已提交整理。
 
 ## 当前本地启动状态
 
@@ -56,7 +59,7 @@ PostgreSQL 集成测试环境 Task 3 已完成真实验证：本机 `.venv` 已�
 
 ## 下一步
 
-最小退款确认 UI 已完成。下一步唯一任务：启动可用的后端数据库环境（SQLite 或本地 PostgreSQL），在浏览器中手工跑通低金额 `refund_request -> waiting_user_confirmation -> 点击确认退款 -> succeeded -> 刷新后恢复 succeeded`；在确认前不要扩展取消退款、真实支付回调、Redis、MQ 或 request-level message 幂等。
+下一步唯一任务：实现会话消息持久化，把真实用户输入、Agent 面向用户回复、必要系统事件以及 `trace_id` / `refund_request_id` / `approval_id` 关联引用写入 `conversations` / `conversation_messages` 或等价表结构，并让 `GET /api/cases/{case_id}` 从数据库恢复会话。退款、审批、执行、幂等状态仍以 `refund_requests`、`approval_requests`、`refund_records`、`controlled_execution_keys` 为事实来源；会话表只保存引用，不复制这些状态为真相。
 
 ## 阶段结束提醒
 
@@ -2234,3 +2237,58 @@ Pop-Location
 
 下一步唯一任务：
 - 把 case 会话状态从进程内 `_CASE_STATES` 迁移到数据库持久化：设计 `conversations` / `conversation_messages` 或等价表结构，保存真实用户输入、Agent 回复、系统事件、关联 `trace_id` / `approval_id` / `refund_request_id`，并让 `GET /api/cases/{case_id}` 从持久化会话恢复。
+
+## 基线整理与会话持久化开发前收束（2026-06-29）
+
+本轮完成会话持久化开发前的基线整理。此前工作区包含多轮未提交的后端持久化、前端状态恢复、文档状态和本地运行产物；现在真实代码和文档已经按功能边界提交，本地数据库、日志、缓存、构建产物和虚拟环境只作为 ignored artifacts 保留。
+
+已完成内容：
+- 提交 `feat: add refund persistence baseline`：固定退款请求、退款记录、审批关联、受控执行幂等键、PostgreSQL readiness 和相关测试基线。
+- 提交 `feat: restore case and refund UI state`：固定 case snapshot、真实用户输入记录、前端 selected case 恢复、退款状态刷新恢复和相关测试基线。
+- 提交 `docs: record persistence baseline status`：固定 PostgreSQL 部署说明、阶段 8 策略计划、集成测试环境计划和状态文档。
+- 清理 `docs/project-status.md` 末尾一段重复且不可读的旧 selected case 记录。
+- 确认当前 `git status --short --ignored` 只剩 ignored 本地产物，没有未提交的真实代码或文档 diff。
+
+本轮新增或整理过的关键提交：
+- `41d68ac docs: add conversation persistence design`
+- `6de05ec docs: add conversation persistence implementation plan`
+- `6a6f1e8 chore: ignore local runtime artifacts`
+- `a029768 feat: add refund persistence baseline`
+- `cf2e076 feat: restore case and refund UI state`
+- `d507543 docs: record persistence baseline status`
+
+已执行验证：
+```powershell
+Push-Location backend
+$env:PYTHONPATH='src'
+.venv\Scripts\python.exe -m pytest
+Pop-Location
+```
+结果：`68 passed, 15 skipped, 1 warning`。warning 来自当前 Windows 沙箱下 pytest cache 目录权限，不影响断言结果。
+
+```powershell
+Push-Location frontend
+$env:CI='true'
+pnpm test -- src/App.test.tsx
+pnpm build
+Pop-Location
+```
+结果：前端测试 `3 passed, 27 tests passed`，构建通过。普通沙箱下 Vite/Vitest 曾触发 Windows `spawn EPERM`，提升权限后通过。
+
+关键设计决策与原因：
+- 先整理基线再进入会话持久化：避免把 `_CASE_STATES` 迁移、退款事实源、前端恢复状态和历史未提交 diff 混在同一个变更里，降低回归定位成本。
+- 会话持久化只保存消息和引用：`conversations` / `conversation_messages` 不能复制退款、审批、执行或幂等状态作为真相，避免多个事实源互相打架。
+- 本地运行产物只 ignore 不删除：数据库、日志、缓存、venv、node_modules 是开发环境产物，不属于提交内容，也不需要通过删除来制造“干净”假象。
+
+当前遗留问题、风险和未完成项：
+- `_CASE_STATES` 仍是进程内状态，后端重启后真实会话消息和最后一轮 Agent 可恢复状态仍会丢失。
+- 左侧 mock case 队列、前端选中 case、面板 UI 状态暂不入库，仍按已确认约束留到后续阶段。
+- 不保存模型内部推理、原始敏感工具结果、`confirmation_hash` 的约束还需要在会话持久化实现和测试中落地。
+
+当前 git diff / 分支状态：
+- 当前分支：`codex/spec-ecommerce-agent`。
+- 当前真实工作区 diff：仅本节文档更新。
+- ignored artifacts：`.tmp/`、`backend/customer_agent.db`、后端日志、`.venv/`、`node_modules/`、`frontend/dist/`、pytest cache 等本地运行产物。
+
+下一步唯一任务：
+- 基于 `docs/superpowers/plans/2026-06-29-conversation-persistence.md` 实现第一版会话消息持久化，目标是替换进程内 `_CASE_STATES` 的核心职责；不扩展退款、审批、真实支付、MQ、Redis 或前端新页面。
