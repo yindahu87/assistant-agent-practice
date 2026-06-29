@@ -11,10 +11,11 @@ async def test_low_value_refund_requires_user_confirmation_before_execution() ->
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test") as client:
         message_response = await client.post(
             "/api/agent/message",
-            json={
-                "conversation_id": "conv_low_confirm",
-                "message": "订单 ORD-20260624-1832 有质量问题，我想退款",
-            },
+                json={
+                    "conversation_id": "conv_low_confirm",
+                    "client_message_id": "msg_low_confirm",
+                    "message": "订单 ORD-20260624-1832 有质量问题，我想退款",
+                },
         )
 
         assert message_response.status_code == 200
@@ -55,10 +56,11 @@ async def test_refund_confirmation_rejects_tampered_confirmation_hash() -> None:
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test") as client:
         message_response = await client.post(
             "/api/agent/message",
-            json={
-                "conversation_id": "conv_tampered_confirm",
-                "message": "订单 ORD-20260624-1832 有质量问题，我想退款",
-            },
+                json={
+                    "conversation_id": "conv_tampered_confirm",
+                    "client_message_id": "msg_tampered_confirm",
+                    "message": "订单 ORD-20260624-1832 有质量问题，我想退款",
+                },
         )
         refund_request_id = message_response.json()["refund_request"]["refund_request_id"]
 
@@ -79,10 +81,11 @@ async def test_high_value_approval_execution_uses_refund_request_idempotency_key
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test") as client:
         message_response = await client.post(
             "/api/agent/message",
-            json={
-                "conversation_id": "conv_high_merge",
-                "message": "订单 ORD-20260623-0917 有质量问题，我想退款",
-            },
+                json={
+                    "conversation_id": "conv_high_merge",
+                    "client_message_id": "msg_high_merge",
+                    "message": "订单 ORD-20260623-0917 有质量问题，我想退款",
+                },
         )
         body = message_response.json()
         approval_id = body["approval_id"]
@@ -123,10 +126,11 @@ async def test_rejected_approval_updates_refund_request_without_execution() -> N
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test") as client:
         message_response = await client.post(
             "/api/agent/message",
-            json={
-                "conversation_id": "conv_high_rejected",
-                "message": "订单 ORD-20260623-0917 有质量问题，我想退款",
-            },
+                json={
+                    "conversation_id": "conv_high_rejected",
+                    "client_message_id": "msg_high_rejected",
+                    "message": "订单 ORD-20260623-0917 有质量问题，我想退款",
+                },
         )
         body = message_response.json()
         approval_id = body["approval_id"]
@@ -153,10 +157,11 @@ async def test_low_value_repeated_confirmation_does_not_create_second_refund_rec
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test") as client:
         message_response = await client.post(
             "/api/agent/message",
-            json={
-                "conversation_id": "conv_repeat_confirm",
-                "message": "订单 ORD-20260624-1832 有质量问题，我想退款",
-            },
+                json={
+                    "conversation_id": "conv_repeat_confirm",
+                    "client_message_id": "msg_repeat_confirm",
+                    "message": "订单 ORD-20260624-1832 有质量问题，我想退款",
+                },
         )
         refund_request = message_response.json()["refund_request"]
         refund_request_id = refund_request["refund_request_id"]

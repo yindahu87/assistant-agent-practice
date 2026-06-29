@@ -46,6 +46,7 @@ def test_alembic_upgrade_creates_runtime_tables() -> None:
             "metric_events",
             "conversations",
             "conversation_messages",
+            "agent_message_idempotency_keys",
         }.issubset(tables)
     finally:
         database_path.unlink(missing_ok=True)

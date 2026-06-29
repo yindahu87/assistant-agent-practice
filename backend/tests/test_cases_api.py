@@ -65,6 +65,7 @@ async def test_case_snapshot_keeps_real_user_message_after_agent_turn() -> None:
             "/api/agent/message",
             json={
                 "conversation_id": "CASE-2406-002",
+                "client_message_id": "msg_case_real_message",
                 "message": "real customer question for ORD-20260623-0917",
             },
         )
@@ -84,6 +85,7 @@ async def test_case_snapshot_recovers_real_message_from_database_after_service_r
             "/api/agent/message",
             json={
                 "conversation_id": "CASE-2406-002",
+                "client_message_id": "msg_case_reload",
                 "message": "persist this real customer question for ORD-20260623-0917",
             },
         )
@@ -112,6 +114,7 @@ async def test_case_snapshot_does_not_regenerate_approval_on_refresh() -> None:
             "/api/agent/message",
             json={
                 "conversation_id": "CASE-2406-002",
+                "client_message_id": "msg_case_no_regenerate",
                 "message": "I want refund for ORD-20260623-0917",
             },
         )
@@ -131,6 +134,7 @@ async def test_case_snapshot_refreshes_approval_status_after_decision() -> None:
             "/api/agent/message",
             json={
                 "conversation_id": "CASE-2406-002",
+                "client_message_id": "msg_case_refresh_status",
                 "message": "I want refund for ORD-20260623-0917",
             },
         )

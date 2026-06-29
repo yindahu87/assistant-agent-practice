@@ -159,7 +159,11 @@ def build_case_snapshot(item: CaseSummary) -> CaseSnapshotResponse:
 
     customer_text = build_customer_message(item)
     last_turn = simulate_agent_message(
-        AgentMessageRequest(conversation_id=item.case_id, message=customer_text)
+        AgentMessageRequest(
+            conversation_id=item.case_id,
+            client_message_id=f"{item.case_id}:snapshot-seed",
+            message=customer_text,
+        )
     )
     observability_store.record_agent_response(last_turn)
     messages = _messages_for_turn(item.case_id, customer_text, last_turn)

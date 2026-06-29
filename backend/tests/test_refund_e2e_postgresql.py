@@ -135,11 +135,17 @@ def expire_refund_request(database_url: str, refund_request_id: str) -> None:
         engine.dispose()
 
 
-async def post_refund_message(client: AsyncClient, conversation_id: str, order_id: str):
+async def post_refund_message(
+    client: AsyncClient,
+    conversation_id: str,
+    order_id: str,
+    client_message_id: str | None = None,
+):
     return await client.post(
         "/api/agent/message",
         json={
             "conversation_id": conversation_id,
+            "client_message_id": client_message_id or f"{conversation_id}:{order_id}:refund-message",
             "message": f"我这个订单有问题，想退款。订单号是 {order_id}。",
         },
     )
@@ -526,6 +532,52 @@ async def test_high_value_approval_path_executes_same_refund_request_flow(
     assert "approval.created" in actions
     assert "approval.approved" in actions
     assert "refund.executed" in actions
+
+
+@pytest.mark.anyio
+async def test_duplicate_high_value_agent_message_is_message_level_idempotent(
+    migrated_postgres_url: str,
+) -> None:
+    app = reload_runtime_modules(migrated_postgres_url)
+    conversation_id = "CASE-2406-002"
+    client_message_id = "pg_client_msg_duplicate_high_value"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first_response = await post_refund_message(
+            client,
+            conversation_id,
+            "ORD-20260623-0917",
+            client_message_id=client_message_id,
+        )
+        second_response = await post_refund_message(
+            client,
+            conversation_id,
+            "ORD-20260623-0917",
+            client_message_id=client_message_id,
+        )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert second_response.json() == first_response.json()
+
+    body = first_response.json()
+    assert body["approval_id"] is not None
+    assert body["refund_request"]["refund_request_id"] is not None
+
+    assert len(fetch_all(migrated_postgres_url, "SELECT * FROM refund_requests")) == 1
+    assert len(fetch_all(migrated_postgres_url, "SELECT * FROM approval_requests")) == 1
+    assert len(fetch_all(migrated_postgres_url, "SELECT * FROM conversations")) == 1
+    assert len(fetch_all(migrated_postgres_url, "SELECT * FROM conversation_messages")) == 3
+
+    key_row = fetch_one(
+        migrated_postgres_url,
+        "SELECT * FROM agent_message_idempotency_keys WHERE idempotency_key = :idempotency_key",
+        idempotency_key=client_message_id,
+    )
+    assert key_row["status"] == "completed"
+    assert key_row["trace_id"] == body["trace_id"]
+    assert key_row["approval_id"] == body["approval_id"]
+    assert key_row["refund_request_id"] == body["refund_request"]["refund_request_id"]
 
 
 @pytest.mark.anyio

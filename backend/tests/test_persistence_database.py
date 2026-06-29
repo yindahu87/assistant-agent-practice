@@ -34,6 +34,7 @@ def test_initialize_database_creates_runtime_tables() -> None:
             "metric_events",
             "conversations",
             "conversation_messages",
+            "agent_message_idempotency_keys",
         }.issubset(tables)
     finally:
         engine.dispose()

@@ -1,7 +1,7 @@
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -14,6 +14,7 @@ from customer_agent.observability.schemas import ObservabilityAuditEvent
 from customer_agent.orchestrator.schemas import AgentMessageResponse
 from customer_agent.persistence.models import (
     ApprovalRequestRecord,
+    AgentMessageIdempotencyRecord,
     AuditEventRecord,
     ConversationMessageRecord,
     ConversationRecord,
@@ -46,6 +47,30 @@ class PersistedConversationSnapshot:
     last_trace_id: str | None
     last_agent_response: dict
     messages: list[PersistedConversationMessage]
+
+
+@dataclass(frozen=True)
+class AgentMessageIdempotencyEntry:
+    conversation_id: str
+    customer_id_scope: str
+    idempotency_key: str
+    request_hash: str
+    status: str
+    trace_id: str | None
+    approval_id: str | None
+    refund_request_id: str | None
+    response_json: str | None
+    error_detail: str | None
+    created_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class AgentMessageReservation:
+    state: str
+    entry: AgentMessageIdempotencyEntry | None = None
 
 
 def sanitize_agent_response_for_conversation(response: AgentMessageResponse) -> dict:
@@ -88,6 +113,7 @@ class ConversationRepository:
                     updated_at=now,
                 )
                 session.add(conversation)
+                session.flush()
                 next_sequence = 1
             else:
                 next_sequence = (
@@ -166,6 +192,161 @@ class ConversationRepository:
             session.query(ConversationMessageRecord).delete()
             session.query(ConversationRecord).delete()
             session.commit()
+
+
+class AgentMessageIdempotencyRepository:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        *,
+        processing_timeout: timedelta = timedelta(minutes=5),
+        retention: timedelta = timedelta(hours=24),
+    ) -> None:
+        self._session_factory = session_factory
+        self._processing_timeout = processing_timeout
+        self._retention = retention
+
+    def reserve(
+        self,
+        *,
+        conversation_id: str,
+        customer_id: str | None,
+        idempotency_key: str,
+        request_hash: str,
+    ) -> AgentMessageReservation:
+        now = datetime.now(UTC)
+        customer_id_scope = customer_id or "anonymous"
+        with self._session_factory() as session:
+            record = session.scalar(
+                select(AgentMessageIdempotencyRecord).where(
+                    AgentMessageIdempotencyRecord.conversation_id == conversation_id,
+                    AgentMessageIdempotencyRecord.customer_id_scope == customer_id_scope,
+                    AgentMessageIdempotencyRecord.idempotency_key == idempotency_key,
+                )
+            )
+            if record is not None:
+                entry = self._to_entry(record)
+                if entry.request_hash != request_hash:
+                    return AgentMessageReservation("payload_mismatch", entry)
+                if entry.status == "completed":
+                    return AgentMessageReservation("completed", entry)
+                if entry.status == "processing" and now - _ensure_utc(entry.updated_at) <= self._processing_timeout:
+                    return AgentMessageReservation("processing", entry)
+                if entry.status == "failed" and now - _ensure_utc(entry.updated_at) <= self._processing_timeout:
+                    return AgentMessageReservation("failed", entry)
+                record.status = "processing"
+                record.request_hash = request_hash
+                record.trace_id = None
+                record.approval_id = None
+                record.refund_request_id = None
+                record.response_json = None
+                record.error_detail = None
+                record.updated_at = now
+                record.completed_at = None
+                record.expires_at = now + self._retention
+                session.commit()
+                return AgentMessageReservation("reserved", self._to_entry(record))
+
+            record = AgentMessageIdempotencyRecord(
+                conversation_id=conversation_id,
+                customer_id_scope=customer_id_scope,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                status="processing",
+                created_at=now,
+                updated_at=now,
+                expires_at=now + self._retention,
+            )
+            session.add(record)
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                return self.reserve(
+                    conversation_id=conversation_id,
+                    customer_id=customer_id,
+                    idempotency_key=idempotency_key,
+                    request_hash=request_hash,
+                )
+            return AgentMessageReservation("reserved", self._to_entry(record))
+
+    def complete(
+        self,
+        *,
+        conversation_id: str,
+        customer_id: str | None,
+        idempotency_key: str,
+        response: AgentMessageResponse,
+    ) -> None:
+        now = datetime.now(UTC)
+        customer_id_scope = customer_id or "anonymous"
+        refund_request_id = response.refund_request.refund_request_id if response.refund_request is not None else None
+        with self._session_factory() as session:
+            record = session.scalar(
+                select(AgentMessageIdempotencyRecord).where(
+                    AgentMessageIdempotencyRecord.conversation_id == conversation_id,
+                    AgentMessageIdempotencyRecord.customer_id_scope == customer_id_scope,
+                    AgentMessageIdempotencyRecord.idempotency_key == idempotency_key,
+                )
+            )
+            if record is None:
+                return
+            record.status = "completed"
+            record.trace_id = response.trace_id
+            record.approval_id = response.approval_id
+            record.refund_request_id = refund_request_id
+            record.response_json = response.model_dump_json()
+            record.updated_at = now
+            record.completed_at = now
+            session.commit()
+
+    def fail(
+        self,
+        *,
+        conversation_id: str,
+        customer_id: str | None,
+        idempotency_key: str,
+        error_detail: str,
+    ) -> None:
+        now = datetime.now(UTC)
+        customer_id_scope = customer_id or "anonymous"
+        with self._session_factory() as session:
+            record = session.scalar(
+                select(AgentMessageIdempotencyRecord).where(
+                    AgentMessageIdempotencyRecord.conversation_id == conversation_id,
+                    AgentMessageIdempotencyRecord.customer_id_scope == customer_id_scope,
+                    AgentMessageIdempotencyRecord.idempotency_key == idempotency_key,
+                )
+            )
+            if record is None:
+                return
+            record.status = "failed"
+            record.error_detail = error_detail
+            record.updated_at = now
+            session.commit()
+
+    def clear(self) -> None:
+        with self._session_factory() as session:
+            session.query(AgentMessageIdempotencyRecord).delete()
+            session.commit()
+
+    def _to_entry(self, record: AgentMessageIdempotencyRecord) -> AgentMessageIdempotencyEntry:
+        return AgentMessageIdempotencyEntry(
+            conversation_id=record.conversation_id,
+            customer_id_scope=record.customer_id_scope,
+            idempotency_key=record.idempotency_key,
+            request_hash=record.request_hash,
+            status=record.status,
+            trace_id=record.trace_id,
+            approval_id=record.approval_id,
+            refund_request_id=record.refund_request_id,
+            response_json=record.response_json,
+            error_detail=record.error_detail,
+            created_at=_ensure_utc(record.created_at),
+            updated_at=_ensure_utc(record.updated_at),
+            completed_at=_ensure_utc(record.completed_at),
+            expires_at=_ensure_utc(record.expires_at),
+        )
 
 
 class ApprovalRepository:

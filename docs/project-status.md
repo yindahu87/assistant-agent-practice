@@ -1,3 +1,69 @@
+# Message-Level Idempotency 实现更新（2026-06-29）
+
+本轮完成 `/api/agent/message` 的 message-level idempotency 最小闭环。服务端现在要求请求携带 `client_message_id`，该字段表示一次用户发送意图；前端在用户提交时生成一次，并随请求 payload 传给后端。重试同一次发送必须复用同一个 `client_message_id`，不能在每次 HTTP 请求里重新生成。
+
+已验收功能：
+- 同一 `conversation_id + customer_id/anonymous + client_message_id` 且请求摘要一致时，重复提交不会再次进入 Agent turn，而是返回第一次完整 `AgentMessageResponse`。
+- completed 命中返回第一次完整响应，`trace_id`、`refund_request_id`、`approval_id` 保持一致。
+- 同 key 不同 `request_hash` 返回 `409 idempotency_payload_mismatch`。
+- processing 未超时命中返回 `409 idempotency_processing`。
+- processing 超过 5 分钟会被视为 stale，允许重新 reserve，避免服务中断后永久卡住。
+- message-level idempotency 只保护消息入口，不修改现有 `execute_refund:{refund_request_id}` 执行幂等语义。
+
+核心文件及职责：
+- `backend/src/customer_agent/orchestrator/schemas.py`：新增 `AgentMessageRequest.client_message_id`，明确 API 契约。
+- `backend/src/customer_agent/api/agent.py`：在 Agent turn 前 reserve 幂等键；completed 命中直接返回已保存响应；payload mismatch / processing 返回 409。
+- `backend/src/customer_agent/persistence/models.py`：新增 `AgentMessageIdempotencyRecord`，保存幂等键、请求摘要、状态、关键引用和完整响应 JSON。
+- `backend/src/customer_agent/persistence/repositories.py`：新增 `AgentMessageIdempotencyRepository`，实现 reserve / complete / fail，以及 5 分钟 processing stale 策略。
+- `backend/migrations/versions/20260629_0005_agent_message_idempotency.py`：新增 PostgreSQL/Alembic migration。
+- `frontend/src/App.tsx`：一次 UI 提交生成一次 `client_message_id`，并随 payload 发送。
+- `frontend/src/api/client.ts`：前端 API 类型新增 `client_message_id`。
+
+已执行验证：
+```powershell
+Push-Location backend
+$env:PYTHONPATH='src'
+.venv\Scripts\python.exe -m pytest
+Pop-Location
+```
+结果：`76 passed, 16 skipped, 1 warning`。warning 是 Windows pytest cache 目录写入权限问题，不影响业务断言。
+
+```powershell
+Push-Location frontend
+pnpm test
+pnpm build
+Pop-Location
+```
+结果：上一轮提权后通过，`3 passed, 27 tests passed`，`pnpm build` 通过。本轮 Git 基线整理后，提权验证被当前用量策略拒绝；普通沙箱下 `pnpm test` 和 `pnpm build` 仍失败于 Vite/Rolldown `spawn EPERM`。补充执行 `pnpm exec tsc -b`，结果通过。
+
+PostgreSQL E2E 状态：
+- 已新增 `backend/tests/test_refund_e2e_postgresql.py::test_duplicate_high_value_agent_message_is_message_level_idempotent`，断言重复高金额消息只产生 1 条 `refund_requests`、1 条 `approval_requests`、1 个 `conversations` 记录和 3 条 `conversation_messages`。
+- 本机真实 PostgreSQL 验收已完成：Docker Desktop daemon 恢复后，`postgres:16` 测试容器启动并通过 healthcheck；`alembic upgrade head` 在真实 PostgreSQL 上执行成功；`tests/test_postgresql_integration.py` 和 `tests/test_refund_e2e_postgresql.py -m postgres_integration` 结果为 `16 passed`。
+- 重点测试 `test_duplicate_high_value_agent_message_is_message_level_idempotent` 已在真实 PostgreSQL 上通过；重复请求两次响应完全相同，`trace_id`、`refund_request_id` 和 `approval_id` 均保持一致。
+- 真实 PostgreSQL 证据：`agent_message_idempotency_keys` 1 条 completed 记录；`refund_requests=1`；`approval_requests=1`；`conversation_messages=3`；同一个 `client_message_id` 但不同 message 返回 `409 idempotency_payload_mismatch`。
+
+关键设计决策：
+- message-level idempotency 保存完整 `AgentMessageResponse`，而不是只保存引用，确保重复命中时返回的用户可见结果、trace 和退款/审批引用完全一致。
+- `request_hash` 基于 `conversation_id`、`customer_id`、`message.strip()`，同 key 不同内容直接拒绝，防止客户端错误复用 key。
+- processing stale 使用数据库时间戳和 5 分钟超时，不引入 Redis、MQ、分布式锁。
+- 不修改 `execute_refund:{refund_request_id}`，该幂等层仍只负责真实退款执行阶段。
+
+当前遗留问题、风险和未完成项：
+- pytest cache 在当前 Windows 沙箱下仍有权限 warning，不影响业务断言。
+- 本轮发现并修复 PostgreSQL-only 外键写入顺序问题：新建 `ConversationRecord` 后先 `session.flush()`，保证 `conversation_messages` 插入前父记录已进入事务。
+- 当前没有 Redis、MQ、分布式锁；本轮按要求只用数据库唯一约束做 MVP 级保护。
+- failed 状态当前记录错误，5 分钟窗口内返回 `409 idempotency_previous_failed`，超时后可重新 reserve；后续如 Agent turn 变成长任务，需要更细的失败恢复 API 或后台补偿策略。
+
+当前 git diff / 分支状态：
+- 当前分支：`codex/spec-ecommerce-agent`。
+- 当前 diff 已整理为 message-level idempotency 后端、migration、测试、前端请求字段、PostgreSQL 验收修复和本状态文档更新。
+- 已清理 `frontend/src/api/client.test.ts` 的编码噪音，保留 `client_message_id` 请求契约断言。
+- 已删除 `docs/project-status.md` 末尾重复的 PostgreSQL 验收段落。
+
+下一会话唯一下一步：
+- 真实 PostgreSQL message-level idempotency 验收已结束；停止继续开发本阶段功能，后续新功能或新工程阶段应新开会话。
+
+---
 # 项目状态
 
 更新时间：2026-06-29

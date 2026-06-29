@@ -73,6 +73,7 @@ export type ConversationObservabilityResponse = {
 };
 export type AgentMessageRequest = {
   conversation_id: string;
+  client_message_id: string;
   message: string;
   customer_id?: string;
 };

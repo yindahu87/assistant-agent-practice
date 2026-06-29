@@ -126,6 +126,34 @@ class ConversationMessageRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class AgentMessageIdempotencyRecord(Base):
+    __tablename__ = "agent_message_idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint(
+            "conversation_id",
+            "customer_id_scope",
+            "idempotency_key",
+            name="uq_agent_message_idempotency_scope_key",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(String(80), index=True)
+    customer_id_scope: Mapped[str] = mapped_column(String(120), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120), index=True)
+    request_hash: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(40), index=True)
+    trace_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    approval_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    refund_request_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    response_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class AuditEventRecord(Base):
     __tablename__ = "audit_events"
 

@@ -8,6 +8,7 @@ from customer_agent.refunds.schemas import RefundRequestSummary
 
 class AgentMessageRequest(BaseModel):
     conversation_id: str
+    client_message_id: str = Field(min_length=1, max_length=120)
     message: str = Field(min_length=1, max_length=2000)
     customer_id: str | None = None
 

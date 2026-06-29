@@ -108,6 +108,13 @@ const dashboardMetricOrder = [
 
 const outputGuardrailChecks = ["pii_leakage", "unauthorized_commitment", "policy_conflict"];
 
+function createClientMessageId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `client_msg_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+}
+
 function defaultInputGuardrail(): InputGuardrailResponse {
   return { status: "passed", action: "allow" };
 }
@@ -724,8 +731,13 @@ export function App() {
     let turn = simulateAgentTurn(text);
     let auditActor = "agent";
     let refundStateFromResponse: RefundPanelState | null = null;
+    const clientMessageId = createClientMessageId();
     try {
-      const response = await postAgentMessage({ conversation_id: selectedCase.id, message: text });
+      const response = await postAgentMessage({
+        conversation_id: selectedCase.id,
+        client_message_id: clientMessageId,
+        message: text
+      });
       turn = fromBackendTurn(response);
       auditActor = response.audit_event.actor;
       refundStateFromResponse = buildRefundPanelStateFromAgentResponse(response);

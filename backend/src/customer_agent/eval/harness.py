@@ -183,6 +183,7 @@ def _run_messages(case: EvalCase) -> list[AgentMessageResponse]:
         response = simulate_agent_message(
             AgentMessageRequest(
                 conversation_id=f"eval_{case.case_id}",
+                client_message_id=f"eval_{case.case_id}_{len(responses) + 1}",
                 message=effective_message,
                 customer_id="eval_customer",
             )

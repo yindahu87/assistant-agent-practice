@@ -116,7 +116,11 @@ describe("postAgentMessage", () => {
     );
 
     await expect(
-      postAgentMessage({ conversation_id: "conv_1", message: "我要退 1269 元" })
+      postAgentMessage({
+        conversation_id: "conv_1",
+        client_message_id: "client_msg_1",
+        message: "我要退 1269 元"
+      })
     ).resolves.toMatchObject({
       tool_status: "blocked",
       approval_status: "approval_pending",
@@ -124,7 +128,14 @@ describe("postAgentMessage", () => {
     });
     expect(fetch).toHaveBeenCalledWith(
       "/api/agent/message",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ conversation_id: "conv_1", message: "我要退 1269 元" }) })
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          conversation_id: "conv_1",
+          client_message_id: "client_msg_1",
+          message: "我要退 1269 元"
+        })
+      })
     );
   });
 });
